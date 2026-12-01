@@ -13,9 +13,11 @@
  *   { "method": "peek", "params": { "on": true } }
  *   { "method": "show-desktop" }
  *   { "method": "highlight", "params": { "window": "<identifier>" | null } }
+ *   { "method": "terminate", "params": { "windows": ["<identifier>"], "shell": <pid> } }
  *
  * `highlight` singles out the window under the pointer in the taskbar's
- * thumbnails (highlight.ts).
+ * thumbnails (highlight.ts). `terminate` ends the processes of windows
+ * (terminate.ts).
  *
  * The GlobalShortcuts portal service uses the same socket: see shortcuts.ts.
  */
@@ -49,6 +51,7 @@ import { setGlassColour, setGlassLevel } from "./glass";
 import { type DisplayChoice, screens, setDisplayChoices } from "./display";
 import { serveShortcuts } from "./shortcuts";
 import { setHighlight } from "./highlight";
+import { terminate } from "./terminate";
 
 /** The colours of a window while it is peeked through. */
 const PEEK = {
@@ -207,6 +210,9 @@ export function createPeek(manager: FloatingWindowManager): Peek {
       manager.recentWindows(),
     );
   });
+  server.handle("terminate", (params) =>
+    terminate(params, () => manager.openWindows()),
+  );
   server.handle("show-desktop", () => {
     // The desktop is what the pointer was peeking at; show it for real.
     peeking.set(false);

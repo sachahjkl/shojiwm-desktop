@@ -735,7 +735,8 @@ fn task_button(bar: Bar, row: Row, key: String) -> Div {
     };
     let click_bar = bar.clone();
     let click_key = key.clone();
-    let click_cancel = cancel_rest;
+    let click_cancel = cancel_rest.clone();
+    let menu_cancel = cancel_rest;
     let menu_bar = bar.clone();
     let menu_key = key.clone();
 
@@ -788,6 +789,8 @@ fn task_button(bar: Bar, row: Row, key: String) -> Div {
             if e.button == Some(PointerButton::Secondary) {
                 e.stop_propagation();
                 crate::start_menu::close();
+                // The thumbnails' delayed opening too: it would open them over the jump list.
+                menu_cancel();
                 menu_bar.preview.set(None);
                 menu_bar.tray_menu.set(None);
                 let again =

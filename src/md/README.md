@@ -56,6 +56,7 @@ A desktop in two looks (Kernel, the default, and Aero, Windows 7's) on the Shoji
 - [features/click-catcher.md](features/click-catcher.md): the one layer per screen that closes
   the Start menu, the launcher and the popover of hidden icons on a press outside them.
 - [features/taskbar-thumbnails.md](features/taskbar-thumbnails.md): the live previews over a
-  taskbar button, who hides them and when, and the live picture shared with the tab preview.
+  taskbar button, who hides them and when, the live picture shared with the tab preview, and
+  Terminate (a window's process ended from a card's menu or the jump list).
 
 Add the intent of a feature in `features/` when its design is decided.

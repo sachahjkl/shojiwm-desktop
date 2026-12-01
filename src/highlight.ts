@@ -60,6 +60,17 @@ function fade(window: WaylandWindow, to: number): void {
 }
 
 /**
+ * The window of `windows` the shell names by its `ext_foreign_toplevel_list`
+ * identifier, or null.
+ */
+export function windowByIdentifier(
+  identifier: string,
+  windows: readonly WaylandWindow[],
+): WaylandWindow | null {
+  return windows.find((w) => w.foreignToplevelId() === identifier) ?? null;
+}
+
+/**
  * Highlights the window the shell names, or none. `identifier` is its
  * `ext_foreign_toplevel_list` identifier. A minimized window is not
  * highlighted: there is nothing of it on the screen.
@@ -69,9 +80,7 @@ export function setHighlight(
   windows: readonly WaylandWindow[],
 ): boolean {
   const window =
-    identifier === null
-      ? null
-      : (windows.find((w) => w.foreignToplevelId() === identifier) ?? null);
+    identifier === null ? null : windowByIdentifier(identifier, windows);
   const shown = window && !window.state[WIN_MINIMIZED]() ? window : null;
   if (shown === current) {
     return shown !== null;

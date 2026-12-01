@@ -1,6 +1,7 @@
 //! The live previews Windows 7 shows over a taskbar button (QML `ThumbnailPopup`): a card per
 //! window with its title, a close button and a picture of it, and the media buttons when the
-//! program plays media.
+//! program plays media. A right click on a card opens its menu: close the window, or end its
+//! process.
 //!
 //! They open on their own layer surface over the bar, not as a popup of the bar: they open
 //! when the pointer rests on a button, with no press, and take clicks without closing when the
@@ -12,11 +13,11 @@ use super::media::{player_program, transport};
 use crate::apps::{icon_for, title_of};
 use crate::settings::motion;
 use crate::theme::{bar_at_top, corner, scheme, theme};
-use crate::ui::{font, popup_frame, shell_icon, vertical_gradient};
+use crate::ui::{MenuLine, font, popup_frame, popup_menu, shell_icon, vertical_gradient};
 use anti_webui::prelude::*;
 use anti_webui::shell::prelude::*;
 use serde_json::json;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -202,9 +203,10 @@ pub(super) fn follow(bar: Bar) {
                 }
                 if !on {
                     // The pointer may never have left a card, nor the frame: a layer that closes
-                    // calls no hover handler.
+                    // calls no hover handler. Nor a menu of a card the close disposes.
                     highlight(None);
                     bar.preview_inside.set(false);
+                    bar.card_menu.set(false);
                     return;
                 }
                 let edge = if bar_at_top() {
@@ -468,6 +470,11 @@ fn card(bar: Bar, shown: Memo<Vec<Toplevel>>, window: Toplevel) -> Div {
         }
     };
     on_cleanup(release.clone());
+    let body = card_menu(
+        bar,
+        now,
+        card_body(card_ui, first, asked, release, now, title, frame),
+    );
     // The slot: the card and half the gap on either side. It folds to nothing when the window
     // closes, clipping the card, which keeps its own width.
     div()
@@ -479,7 +486,62 @@ fn card(bar: Bar, shown: Memo<Vec<Toplevel>>, window: Toplevel) -> Div {
             let t = theme();
             s.w(t.thumb_width + t.thumb_gap)
         })
-        .child(card_body(card_ui, first, asked, release, now, title, frame))
+        .child(body)
+}
+
+/// `body` with the menu of the card's window where the secondary button presses it: close the
+/// window, or end its process. The bar keeps the thumbnails while it is open.
+fn card_menu(bar: Bar, now: Memo<Option<Toplevel>>, body: Div) -> Div {
+    let at = signal(None::<RectI>);
+    // This card's menu holds the bar's `card_menu`. A card that goes with its menu open (its
+    // window closed meanwhile) calls no `on_close`, and a flag left set keeps the thumbnails
+    // for ever.
+    let holds: Rc<Cell<bool>> = Rc::default();
+    {
+        let (bar, holds) = (bar.clone(), holds.clone());
+        on_cleanup(move || {
+            if holds.replace(false) {
+                bar.card_menu.set(false);
+            }
+        });
+    }
+    let (open_bar, open_holds) = (bar.clone(), holds.clone());
+    let close = move || {
+        at.set(None);
+        if holds.replace(false) {
+            bar.card_menu.set(false);
+        }
+    };
+    let lines = move || {
+        let Some(window) = untrack(|| now.get()) else {
+            return Vec::new();
+        };
+        let shut = window.clone();
+        vec![
+            // The card folds when the window goes, as with its close button.
+            MenuLine::item("Close window", move || {
+                let _ = shut.close();
+            }),
+            MenuLine::item("Terminate", move || {
+                super::terminate(std::slice::from_ref(&window))
+            }),
+        ]
+    };
+    body.on_pointer_down(move |e| {
+        if e.button == Some(PointerButton::Secondary) {
+            e.stop_propagation();
+            open_holds.set(true);
+            open_bar.card_menu.set(true);
+            let (x, y) = (e.position.x as i32, e.position.y as i32);
+            at.set(Some(RectI::new(x, y, 1, 1)));
+        }
+    })
+    .child(popup_menu(
+        move || at.with(Option::is_some),
+        close,
+        MenuOptions::new().at(at),
+        lines,
+    ))
 }
 
 /// The card itself, in its slot.

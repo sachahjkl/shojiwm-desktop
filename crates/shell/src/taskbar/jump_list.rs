@@ -1,7 +1,7 @@
 //! The jump list of a taskbar button, on a right click (QML `JumpList`). From the top: the files
 //! pinned to it and the files the program opened last (from `recently-used.xbel`), each with
 //! its pin; its tasks, which are the actions of its `.desktop` file; then the program itself,
-//! the pin to the taskbar, and "Close window".
+//! the pin to the taskbar, "Close window", and "Terminate", which ends the windows' processes.
 
 use super::Bar;
 use crate::apps::{
@@ -126,6 +126,13 @@ fn lines(group: &WindowGroup) -> Vec<MenuLine> {
                 let _ = w.close();
             }
         }));
+        let label = if group.windows.len() > 1 {
+            "Terminate all windows"
+        } else {
+            "Terminate"
+        };
+        let windows = group.windows.clone();
+        lines.push(MenuLine::item(label, move || super::terminate(&windows)));
     }
     lines
 }

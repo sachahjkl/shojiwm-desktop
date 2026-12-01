@@ -369,6 +369,16 @@ export class FloatingWindowManager {
     return this.windowsById.get(id);
   }
 
+  /**
+   * Every managed window whose close has not started, the tabs its group
+   * does not show included.
+   */
+  public openWindows(): WaylandWindow[] {
+    return [...this.windowsById.values()].filter(
+      (window) => !this.closing.has(window.id),
+    );
+  }
+
   /** The output the pointer was last seen on. */
   public outputName(): string | undefined {
     return this.currentOutput ?? COMPOSITOR.output.list[0];

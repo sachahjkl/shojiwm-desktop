@@ -69,6 +69,9 @@ pub(crate) struct Bar {
     pub preview: Signal<Option<Preview>>,
     /// The pointer is over the thumbnails.
     pub preview_inside: Signal<bool>,
+    /// The right-click menu of a thumbnail card is open. Its grab takes the pointer from the
+    /// thumbnails, which must stay while it is open.
+    pub card_menu: Signal<bool>,
     /// The key of the button with windows the pointer is on.
     pub button_inside: Signal<Option<String>>,
     /// The key of the button whose jump list is open.
@@ -101,6 +104,7 @@ impl Bar {
             groups: memo(crate::apps::window_groups),
             preview: signal(None),
             preview_inside: signal(false),
+            card_menu: signal(false),
             button_inside: signal(None),
             jump_list: signal(None),
             context_menu: signal(None),
@@ -158,14 +162,16 @@ impl Bar {
     }
 
     /// Hides the thumbnails once the pointer has been off both the buttons and the thumbnails
-    /// for [`HIDE_THUMBNAILS`], so that it can cross the gap between them. Call it from the
-    /// bar's own layer: its timer lives there, not in the thumbnails' layer, which closes.
+    /// for [`HIDE_THUMBNAILS`], so that it can cross the gap between them, and no card's menu
+    /// is open. Call it from the bar's own layer: its timer lives there, not in the thumbnails'
+    /// layer, which closes.
     fn hide_preview_when_left(&self) {
         let bar = self.clone();
         let left = memo(move || {
             bar.preview.with(Option::is_some)
                 && bar.button_inside.with(Option::is_none)
                 && !bar.preview_inside.get()
+                && !bar.card_menu.get()
         });
         let preview = self.preview;
         effect(move || {
@@ -316,6 +322,41 @@ pub fn open(output: Output) {
     effect(move || layer.set_input_region(region.get()));
     thumbnails::follow(bar.clone());
     tray::follow_overflow(bar);
+}
+
+/// Ends the processes of `windows`: the compositor knows each window's process and sends the
+/// signals (`terminate` in `src/terminate.ts`). A window with no identifier cannot be named
+/// there and is left out.
+fn terminate(windows: &[Toplevel]) {
+    let ids: Vec<String> = windows
+        .iter()
+        .filter_map(|w| w.identifier.clone())
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    // Under a root of its own: the menu that asks closes at once, and its owner with it.
+    let (_, root) = create_root(|| {});
+    root.with(|| {
+        // The shell's own pid, which the compositor spares: the shell owns the Control Panel's
+        // windows, and ending it would take the taskbar down. Read off the UI thread, as every
+        // system call.
+        crate::background::off_thread(std::process::id, move |pid| {
+            crate::compositor::request("terminate", json!({ "windows": ids, "shell": pid })).then(
+                move |answer| {
+                    match answer {
+                        Some(pids) => eprintln!("shojiwm-shell: terminate signalled {pids}"),
+                        None => {
+                            eprintln!("shojiwm-shell: terminate: no answer from the compositor")
+                        }
+                    }
+                    // After this callback: disposed inside it, the root would take the task's
+                    // own end with it.
+                    set_timeout(Duration::ZERO, move || root.dispose());
+                },
+            );
+        });
+    });
 }
 
 /// Shows the desktop: through the compositor, which brings the windows back on a second
