@@ -92,10 +92,7 @@ fn logical(position: PointF) -> (f32, f32) {
 /// ([`ICONS_MIME`]), and files from other programs.
 fn view(desk: Desk) -> Div {
     let screen = desk.screen.get_untracked();
-    let on_primary = {
-        let screen = screen.clone();
-        move || primary_output_name() == screen
-    };
+    let on_primary = move || primary_output_name() == screen;
     div()
         .relative()
         .size_full()
@@ -146,7 +143,7 @@ fn view(desk: Desk) -> Div {
         })
         .child(wallpaper::view())
         .child(icons::view(desk))
-        .child(notes::view(screen, desk.area))
+        .child(notes::view(desk))
         .child(show(on_primary, move || gadgets::view(desk.area)))
 }
 

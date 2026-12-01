@@ -245,6 +245,8 @@ pub struct MenuAt {
     pub point: (f32, f32),
     /// The icon it was asked on, or none for the desktop's own menu.
     pub item: Option<String>,
+    /// The sticky note it was asked on, whose menu it is then.
+    pub note: Option<String>,
 }
 
 /// The state of one screen's desktop. Cheap to copy into handlers.
@@ -669,6 +671,15 @@ impl Desk {
 
     /// Opens a menu where the pointer was pressed (`position`, window physical pixels).
     fn open_menu(&self, position: PointF, item: Option<String>) {
+        self.open_menu_for(position, item, None);
+    }
+
+    /// Opens a sticky note's menu where the pointer was pressed (window physical pixels).
+    pub fn open_note_menu(&self, position: PointF, note: String) {
+        self.open_menu_for(position, None, Some(note));
+    }
+
+    fn open_menu_for(&self, position: PointF, item: Option<String>, note: Option<String>) {
         let scale = untrack(|| window_scale().as_f32());
         let rect = RectI::new(position.x as i32, position.y as i32, 1, 1);
         batch(|| {
@@ -676,6 +687,7 @@ impl Desk {
             self.menu.set(Some(MenuAt {
                 point: (position.x / scale, position.y / scale),
                 item,
+                note,
             }));
         });
     }
@@ -689,6 +701,9 @@ impl Desk {
         let Some(at) = self.menu.get_untracked() else {
             return Vec::new();
         };
+        if let Some(note) = at.note {
+            return notes::menu_lines(&note);
+        }
         match at.item.and_then(|key| self.item(&key)) {
             Some(item) => self.item_lines(item),
             None => self.desktop_lines(at.point),
