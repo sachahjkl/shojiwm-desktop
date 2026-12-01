@@ -215,19 +215,20 @@ fn menu_size() -> (i32, i32) {
 }
 
 /// The menu's layer on a screen: mapped at all times, empty and letting clicks through while
-/// the menu is closed. The compositor blurs what it draws only, so a closed menu shows nothing.
+/// the menu is closed. Closed, it is one pixel: the compositor masks the glass to what the
+/// layer draws, but it still blurs the layer's whole area each time what is under it changes
+/// (a program animating under a closed menu cost a blur per frame).
 fn menu_layer(output: Output) {
     let name = output.name.clone();
     let open = memo(move || is_open_on(&name));
     let (anchor, margin) = untrack(menu_place);
-    let (width, height) = untrack(menu_size);
     let content_name = output.name.clone();
     let layer = open_layer(
         LayerOptions::new()
             .layer(Layer::Top)
             .anchor(anchor)
             .margin(margin)
-            .size(width, height)
+            .size(1, 1)
             .exclusive(Exclusive::Ignore)
             .keyboard(Keyboard::None)
             .input_region(InputRegion::Empty)
@@ -240,17 +241,12 @@ fn menu_layer(output: Output) {
             ))
         },
     );
-    {
-        let layer = layer.clone();
-        effect(move || {
-            let (anchor, margin) = menu_place();
-            let (width, height) = menu_size();
-            layer.set_anchor(anchor);
-            layer.set_margin(margin);
-            layer.set_size(LayerSize::Fixed(width), LayerSize::Fixed(height));
-        });
-    }
     effect(move || {
+        let (anchor, margin) = menu_place();
+        let (width, height) = if open.get() { menu_size() } else { (1, 1) };
+        layer.set_anchor(anchor);
+        layer.set_margin(margin);
+        layer.set_size(LayerSize::Fixed(width), LayerSize::Fixed(height));
         if open.get() {
             layer.set_input_region(InputRegion::Full);
             layer.set_keyboard(Keyboard::OnDemand);
