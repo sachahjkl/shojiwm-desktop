@@ -910,6 +910,9 @@ fn background(desk: Desk) -> Div {
         .on_pointer_down(move |e| {
             desk.close_menu();
             desk.commit_rename();
+            // The note typed in may be on another screen's layer, whose editor this focus does
+            // not blur: the press ends its typing all the same.
+            notes::stop_editing();
             desk.background.focus();
             if e.button == Some(PointerButton::Secondary) {
                 desk.picked.set(Vec::new());
@@ -1180,6 +1183,9 @@ fn icon_cell(desk: Desk, item: Item) -> Div {
             e.stop_propagation();
             desk.close_menu();
             desk.commit_rename();
+            // The note typed in may be on another screen's layer, whose editor this focus does
+            // not blur: the press ends its typing all the same.
+            notes::stop_editing();
             desk.background.focus();
             let scale = untrack(|| window_scale().as_f32());
             // From the plate to its cell.

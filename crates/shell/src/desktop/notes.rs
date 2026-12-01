@@ -1,23 +1,26 @@
-//! The sticky notes of the desktop, as Windows 7's Sticky Notes: each has its screen, its place,
-//! its size, its colour and its text, kept in `$XDG_STATE_HOME/shojiwm-desktop/notes.json`, in
-//! z-order. See `src/md/features/sticky-notes.md`.
+//! The sticky notes of the desktop, as Windows 7's Sticky Notes: each is a plain text file in
+//! `~/Notes`, and its screen, place, size and colour are a line of
+//! `$XDG_STATE_HOME/shojiwm-desktop/notes-layout`, in z-order. See
+//! `src/md/features/sticky-notes.md`.
 //!
 //! A note is a paper sheet with a band at the top. Drag the band to move it, to another screen
 //! too, and its corner to size it. The band's + adds another note beside it and its × removes
 //! this one (after a question when it has text). A right click opens its menu: the clipboard,
 //! the colours, the screens, a new note, delete.
 
+use super::files::trash_paths;
 use super::icons::Desk;
 use super::primary_output_name;
-use crate::background::off_thread_in;
+use crate::background::{off_thread_in, watch_folder};
 use crate::paths::state_dir;
 use crate::theme::corner;
 use crate::ui::{MenuLine, cp_button, font, vertical_gradient};
 use anti_webui::prelude::*;
 use anti_webui::shell::prelude::*;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -167,6 +170,7 @@ impl NoteColor {
 /// One note.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
+    /// The name of its file in `~/Notes`.
     pub id: String,
     /// The connector name of its screen.
     pub screen: String,
@@ -180,8 +184,23 @@ pub struct Note {
 }
 
 impl Note {
-    /// A note of the file. `fallback_id` names a note the file has without an id, so that it is
-    /// not dropped.
+    /// A note of the file `id`, with no line in the layout: yellow, of the default size, at a
+    /// place of the cascade on the main screen.
+    fn placed_by_default(id: &str, text: &str, screen: &str, step: usize) -> Self {
+        let (x, y) = cascade(step);
+        Self {
+            id: id.to_owned(),
+            screen: screen.to_owned(),
+            x,
+            y,
+            width: NEW_WIDTH,
+            height: NEW_HEIGHT,
+            color: NoteColor::default(),
+            text: text.to_owned(),
+        }
+    }
+
+    /// A note of the former `notes.json`. `fallback_id` names a note it has without an id.
     fn from_json(v: &Value, fallback_id: &str) -> Option<Self> {
         let f = |k: &str| v.get(k).and_then(Value::as_f64).map(|n| n as f32);
         let s = |k: &str| v.get(k).and_then(Value::as_str).map(String::from);
@@ -201,22 +220,9 @@ impl Note {
             text: s("text").unwrap_or_default(),
         })
     }
-
-    fn to_json(&self) -> Value {
-        json!({
-            "id": self.id,
-            "screen": self.screen,
-            "x": self.x.round(),
-            "y": self.y.round(),
-            "width": self.width.round(),
-            "height": self.height.round(),
-            "color": self.color.name(),
-            "text": self.text,
-        })
-    }
 }
 
-/// The notes of a file's text, or none when the text is not a list of notes.
+/// The notes of the former `notes.json`, or none when its text is not a list of notes.
 fn parse(text: &str) -> Option<Vec<Note>> {
     let value = serde_json::from_str::<Value>(text).ok()?;
     Some(
@@ -228,6 +234,409 @@ fn parse(text: &str) -> Option<Vec<Note>> {
             .collect(),
     )
 }
+
+// ----- the files -------------------------------------------------------------------------------
+
+/// The folder of the note files. Made with the first note.
+fn notes_dir() -> PathBuf {
+    crate::apps::home_dir().join("Notes")
+}
+
+fn layout_path(state: &Path) -> PathBuf {
+    state.join("notes-layout")
+}
+
+/// Whether a file of the folder is a note: a visible `.txt` file, not an editor's temporary
+/// (`.#name.txt`, `#name.txt#`, `name.txt~`), whose name fits in a layout line.
+fn is_note_name(name: &str) -> bool {
+    name.len() > ".txt".len()
+        && name.ends_with(".txt")
+        && !name.starts_with('.')
+        && !name.starts_with('#')
+        && !name.contains(['\t', '\n', '\r'])
+}
+
+/// The base of a note's file name: the local time it was made, as `2026-12-01 17.45.12`.
+fn stamp_name(t: &LocalTime) -> String {
+    format!(
+        "{:04}-{:02}-{:02} {:02}.{:02}.{:02}",
+        t.year, t.month, t.day, t.hour, t.minute, t.second
+    )
+}
+
+/// `base.txt`, else `base (2).txt`, `base (3).txt`... the first that is not `taken`.
+fn unique_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    let mut name = format!("{base}.txt");
+    let mut n = 2;
+    while taken(&name) {
+        name = format!("{base} ({n}).txt");
+        n += 1;
+    }
+    name
+}
+
+/// Where the notes that have no line in the layout go, one after the other.
+fn cascade(step: usize) -> (f32, f32) {
+    let offset = (step % 8) as f32 * BESIDE;
+    (40.0 + offset, 40.0 + offset)
+}
+
+/// A note's line in the layout: its fields split by tabs. A connector name holds no tab; a
+/// control character in one would break the line, so it is written as a space.
+fn format_line(n: &Note) -> String {
+    let screen: String = n
+        .screen
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    format!(
+        "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        n.id,
+        screen,
+        n.x.round(),
+        n.y.round(),
+        n.width.round(),
+        n.height.round(),
+        n.color.name()
+    )
+}
+
+/// A note of a layout line, without its text; none for a malformed line.
+fn parse_line(line: &str) -> Option<Note> {
+    let fields: Vec<&str> = line.split('\t').collect();
+    let [name, screen, x, y, width, height, color] = fields.as_slice() else {
+        return None;
+    };
+    if !is_note_name(name) {
+        return None;
+    }
+    let number = |s: &str| s.parse::<f32>().ok().filter(|v| v.is_finite());
+    Some(Note {
+        id: (*name).to_owned(),
+        screen: (*screen).to_owned(),
+        x: number(x)?,
+        y: number(y)?,
+        width: number(width)?.max(MIN_WIDTH),
+        height: number(height)?.max(MIN_HEIGHT),
+        color: NoteColor::from_name(color)?,
+        text: String::new(),
+    })
+}
+
+fn format_layout(notes: &[Note]) -> String {
+    notes.iter().map(|n| format_line(n) + "\n").collect()
+}
+
+fn parse_layout(text: &str) -> Vec<Note> {
+    text.lines().filter_map(parse_line).collect()
+}
+
+/// The notes of the layout's lines and of the files: a line whose file is gone is dropped, and so
+/// is a second line of one file; a file without a line gets a place by default on `primary`.
+/// `files` is sorted by name, which orders the new ones.
+fn meet(lines: Vec<Note>, files: &[(String, String)], primary: &str) -> Vec<Note> {
+    let mut texts: HashMap<&str, &str> = files
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect();
+    let mut notes = Vec::new();
+    for mut line in lines {
+        if let Some(text) = texts.remove(line.id.as_str()) {
+            line.text = text.to_owned();
+            notes.push(line);
+        }
+    }
+    let mut step = 0;
+    for (name, _) in files {
+        if let Some(text) = texts.remove(name.as_str()) {
+            notes.push(Note::placed_by_default(name, text, primary, step));
+            step += 1;
+        }
+    }
+    notes
+}
+
+/// The notes of the store, then those made before the files were read that they do not have.
+fn merge(read: Vec<Note>, made: Vec<Note>) -> Vec<Note> {
+    let mut list = read;
+    for note in made {
+        if !list.iter().any(|n| n.id == note.id) {
+            list.push(note);
+        }
+    }
+    list
+}
+
+/// What a reading of the folder changes in the notes.
+#[derive(Debug, PartialEq)]
+struct Folded {
+    notes: Vec<Note>,
+    /// The notes whose text another program changed, with that text: their editors must show
+    /// it, and a draft of theirs is dropped.
+    shown: Vec<(String, String)>,
+}
+
+/// Folds a reading of the folder into the notes. Only a `trusted` note (no writing of the shell
+/// can make the reading out of date) takes the file's text or goes with its file. A note being
+/// `edited` keeps its text: the file's text only becomes `known`, so the next writing replaces
+/// it. A file that is no note, and is not being trashed, is a new note.
+fn fold_in(
+    notes: &[Note],
+    files: &[(String, String)],
+    known: &mut HashMap<String, String>,
+    trusted: &dyn Fn(&str) -> bool,
+    edited: &dyn Fn(&str) -> bool,
+    trashing: &HashSet<String>,
+    primary: &str,
+) -> Folded {
+    let present: HashMap<&str, &str> = files
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect();
+    let mut kept = Vec::new();
+    let mut shown = Vec::new();
+    for note in notes {
+        let trust = trusted(&note.id);
+        match present.get(note.id.as_str()) {
+            None if trust => {
+                known.remove(&note.id);
+            }
+            None => kept.push(note.clone()),
+            Some(&text) => {
+                let mut note = note.clone();
+                if trust && known.get(&note.id).map(String::as_str) != Some(text) {
+                    known.insert(note.id.clone(), text.to_owned());
+                    if !edited(&note.id) {
+                        note.text = text.to_owned();
+                        shown.push((note.id.clone(), note.text.clone()));
+                    }
+                }
+                kept.push(note);
+            }
+        }
+    }
+    let mut step = notes.len();
+    for (name, text) in files {
+        if trashing.contains(name) || kept.iter().any(|n| n.id == *name) {
+            continue;
+        }
+        known.insert(name.clone(), text.clone());
+        kept.push(Note::placed_by_default(name, text, primary, step));
+        step += 1;
+    }
+    Folded { notes: kept, shown }
+}
+
+/// Whether a note keeps its own text over its file changed outside: only while it has the
+/// keyboard and a draft that the shell did not write yet. A note that lost the keyboard had its
+/// draft written then, and a draft equal to the file is no change of the user's.
+fn keeps_own_text(focused: bool, draft: Option<&str>, known: Option<&str>) -> bool {
+    focused && draft.is_some_and(|d| Some(d) != known)
+}
+
+/// Drops the drafts that are what the shell last wrote: they are saved, and a draft left behind
+/// would later take the place of a newer text from outside.
+fn forget_saved_drafts(drafts: &mut HashMap<String, String>, known: &HashMap<String, String>) {
+    drafts.retain(|id, draft| known.get(id) != Some(draft));
+}
+
+/// The time of a former note id, a hex count of nanoseconds since 1970, if it is one of a
+/// plausible year.
+fn id_time(id: &str) -> Option<i64> {
+    let nanos = u128::from_str_radix(id, 16).ok()?;
+    let seconds = i64::try_from(nanos / 1_000_000_000).ok()?;
+    // 2000 to 2100: a short hex word that is no time would else name a file of 1970.
+    (946_684_800..4_102_444_800)
+        .contains(&seconds)
+        .then_some(seconds)
+}
+
+/// The notes of the former `notes.json`, each renamed to its file: the time of its id, else
+/// `now`, in local time (`local`), clear of the names `taken` (which takes them).
+fn convert(
+    notes: Vec<Note>,
+    now: i64,
+    local: impl Fn(i64) -> LocalTime,
+    taken: &mut HashSet<String>,
+) -> Vec<Note> {
+    notes
+        .into_iter()
+        .map(|mut note| {
+            let time = local(id_time(&note.id).unwrap_or(now));
+            let name = unique_name(&stamp_name(&time), |n| taken.contains(n));
+            taken.insert(name.clone());
+            note.id = name;
+            note
+        })
+        .collect()
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Writes a file whole: a hidden partial file beside it, synced, then renamed over it. On a
+/// worker only.
+fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = path.parent().unwrap_or(Path::new("/"));
+    std::fs::create_dir_all(dir)?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let partial = dir.join(format!(".{name}.partial"));
+    let mut file = std::fs::File::create(&partial)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&partial, path)
+}
+
+/// Converts the former `notes.json` in `state` once: when it is there and the layout is not.
+/// It goes only once every note file and the layout are written; a failed conversion takes back
+/// the files it wrote, so the next one starts clean. On a worker only.
+fn migrate(state: &Path, dir: &Path, local: impl Fn(i64) -> LocalTime) {
+    let old = state.join("notes.json");
+    let layout = layout_path(state);
+    if layout.exists() {
+        return;
+    }
+    let Ok(text) = std::fs::read_to_string(&old) else {
+        return;
+    };
+    let Some(notes) = parse(&text) else {
+        return;
+    };
+    let mut taken: HashSet<String> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let notes = convert(notes, unix_now(), local, &mut taken);
+    let mut made = Vec::new();
+    let undo = |made: &[PathBuf]| {
+        for path in made {
+            let _ = std::fs::remove_file(path);
+        }
+    };
+    for note in &notes {
+        let path = dir.join(&note.id);
+        if write_whole(&path, &note.text).is_err() {
+            undo(&made);
+            return;
+        }
+        made.push(path);
+    }
+    if write_whole(&layout, &format_layout(&notes)).is_err() {
+        undo(&made);
+        return;
+    }
+    let _ = std::fs::remove_file(&old);
+}
+
+/// The note files of the folder, by name, with their text. An empty list for a folder not made
+/// yet; none for a folder that cannot be listed. On a worker only.
+fn list_folder(dir: &Path) -> Option<Vec<(String, String)>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+        Err(_) => return None,
+    };
+    let mut files: Vec<(String, String)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            if !is_note_name(&name) {
+                return None;
+            }
+            let path = entry.path();
+            if !std::fs::metadata(&path).ok()?.is_file() {
+                return None;
+            }
+            let bytes = std::fs::read(&path).ok()?;
+            Some((name, String::from_utf8_lossy(&bytes).into_owned()))
+        })
+        .collect();
+    files.sort();
+    Some(files)
+}
+
+/// What the store reads at its start.
+struct Read {
+    layout: String,
+    files: Vec<(String, String)>,
+}
+
+/// Converts the former file if needed, then reads the layout and the folder. None when either
+/// cannot be read: nothing is written then, so nothing is lost. On a worker only.
+fn load() -> Option<Read> {
+    let state = state_dir();
+    let dir = notes_dir();
+    migrate(&state, &dir, LocalTime::at);
+    let layout = match std::fs::read_to_string(layout_path(&state)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) => return None,
+    };
+    Some(Read {
+        layout,
+        files: list_folder(&dir)?,
+    })
+}
+
+/// The number of the last writing or removal that reached each note file, and the layout's: one
+/// that comes after a newer one is dropped, so a file always ends as it was asked for last.
+static WRITTEN: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
+static WRITTEN_LAYOUT: Mutex<u64> = Mutex::new(0);
+
+/// Whether writing `number` is still worth it, after `written`.
+fn newer(number: u64, written: u64) -> bool {
+    number > written
+}
+
+/// Writes a note's file, unless a newer writing or its removal came first. On a worker only.
+fn write_note(dir: &Path, name: &str, text: &str, number: u64) {
+    let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+    let last = written.entry(name.to_owned()).or_insert(0);
+    if !newer(number, *last) {
+        return;
+    }
+    *last = number;
+    let _ = write_whole(&dir.join(name), text);
+}
+
+/// Removes a note's file when it is empty. Whether it is left for the Recycle Bin (it has text).
+/// On a worker only.
+fn remove_note_file(dir: &Path, name: &str, number: u64) -> bool {
+    let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+    let last = written.entry(name.to_owned()).or_insert(0);
+    if !newer(number, *last) {
+        return false;
+    }
+    *last = number;
+    let path = dir.join(name);
+    match std::fs::read(&path) {
+        Ok(bytes) if bytes.is_empty() => {
+            let _ = std::fs::remove_file(&path);
+            false
+        }
+        Ok(_) => true,
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
+fn write_layout(number: u64, text: &str) {
+    let mut written = WRITTEN_LAYOUT.lock().unwrap_or_else(|e| e.into_inner());
+    if !newer(number, *written) {
+        return;
+    }
+    *written = number;
+    let _ = write_whole(&layout_path(&state_dir()), text);
+}
+
+// ----- the store -------------------------------------------------------------------------------
 
 /// What reaches a note's editor from another window (the menu's layer): the editor, and the
 /// owner of the note's view, whose window an edit must run in.
@@ -244,12 +653,29 @@ struct Store {
     owner: Owner,
     /// In z-order: the last is drawn on top.
     notes: Signal<Vec<Note>>,
-    /// The file has been read: until then, nothing is written, so as not to lose it.
+    /// The files have been read: until then, nothing is written, so as not to lose them.
     loaded: Cell<bool>,
-    /// A note changed before the file was read: it is written once it is.
+    /// A reading of the files is under way.
+    loading: Cell<bool>,
+    /// A note changed before the files were read: it is written once they are.
     changed_early: Cell<bool>,
-    /// The number of the last writing asked for (see [`WRITTEN`]).
-    saves: Cell<u64>,
+    /// The count of the writings and removals asked for (see [`WRITTEN`]).
+    writes: Cell<u64>,
+    /// The text of each note file as the shell last wrote or read it, by id.
+    known: RefCell<HashMap<String, String>>,
+    /// The number of the last writing or removal asked for each file.
+    asked: RefCell<HashMap<String, u64>>,
+    /// The writings of each file still on a worker.
+    pending: RefCell<HashMap<String, u32>>,
+    /// The files of deleted notes, until a reading of the folder no longer finds them.
+    trashing: RefCell<HashSet<String>>,
+    /// A reading of the folder is under way, and another change came meanwhile.
+    scanning: Cell<bool>,
+    rescan: Cell<bool>,
+    /// The layout as last written or read.
+    layout_text: RefCell<String>,
+    /// A text from outside is being put into an editor: its change is no typing.
+    pushing: Cell<bool>,
     /// The text typed in each note since it was last written, by id. Here and not in the view:
     /// a view can go (a move to another screen, a layer rebuilt) before its text is written.
     drafts: RefCell<HashMap<String, String>>,
@@ -283,8 +709,17 @@ fn store() -> &'static Store {
                     owner: Owner::current().expect("a root"),
                     notes: signal(Vec::new()),
                     loaded: Cell::new(false),
+                    loading: Cell::new(false),
                     changed_early: Cell::new(false),
-                    saves: Cell::new(0),
+                    writes: Cell::new(0),
+                    known: RefCell::default(),
+                    asked: RefCell::default(),
+                    pending: RefCell::default(),
+                    trashing: RefCell::default(),
+                    scanning: Cell::new(false),
+                    rescan: Cell::new(false),
+                    layout_text: RefCell::default(),
+                    pushing: Cell::new(false),
                     drafts: RefCell::default(),
                     timer: Cell::new(None),
                     last_added: signal(String::new()),
@@ -297,16 +732,7 @@ fn store() -> &'static Store {
                 }))
             });
             cell.set(Some(store));
-            off_thread_in(Some(store.owner), load, move |read| {
-                // Notes made meanwhile stay, after those of the file.
-                store
-                    .notes
-                    .update(|notes| *notes = merge(read, std::mem::take(notes)));
-                store.loaded.set(true);
-                if store.changed_early.take() {
-                    save();
-                }
-            });
+            start_load(store);
             off_thread_in(
                 Some(store.owner),
                 || clipboard().available(),
@@ -317,55 +743,155 @@ fn store() -> &'static Store {
     })
 }
 
-/// Reads the notes, from the shell's root: call it before the first desktop opens.
+/// Reads the notes and watches their folder, from the shell's root: call it before the first
+/// desktop opens.
 pub fn install() {
     store();
+    watch_folder(&notes_dir(), folder_changed);
 }
 
-fn path() -> std::path::PathBuf {
-    state_dir().join("notes.json")
+fn folder_changed() {
+    let s = store();
+    if s.loaded.get() {
+        scan();
+    } else {
+        // The last reading failed: the folder can be readable now.
+        start_load(s);
+    }
 }
 
-/// The notes of the file, then those made before it was read that it does not have.
-fn merge(read: Vec<Note>, made: Vec<Note>) -> Vec<Note> {
-    let mut list = read;
-    for note in made {
-        if !list.iter().any(|n| n.id == note.id) {
-            list.push(note);
+fn start_load(s: &'static Store) {
+    if s.loading.replace(true) {
+        return;
+    }
+    off_thread_in(Some(s.owner), load, move |read| {
+        s.loading.set(false);
+        if let Some(read) = read {
+            take_read(s, read);
+        }
+    });
+}
+
+/// The files are read: the notes made meanwhile stay, after them, and are written.
+fn take_read(s: &'static Store, read: Read) {
+    let primary = untrack(primary_output_name);
+    let mut notes = meet(parse_layout(&read.layout), &read.files, &primary);
+    {
+        let trashing = s.trashing.borrow();
+        notes.retain(|n| !trashing.contains(&n.id));
+    }
+    s.known.borrow_mut().extend(read.files);
+    s.layout_text.replace(read.layout);
+    s.notes
+        .update(|made| *made = merge(notes, std::mem::take(made)));
+    s.loaded.set(true);
+    s.changed_early.set(false);
+    sync();
+}
+
+/// Reads the folder again, on a worker, after a change in it. A change during a reading reads
+/// it once more after.
+fn scan() {
+    let s = store();
+    if s.scanning.replace(true) {
+        s.rescan.set(true);
+        return;
+    }
+    let from = s.writes.get();
+    let settled: HashSet<String> = s.notes.with_untracked(|notes| {
+        let pending = s.pending.borrow();
+        notes
+            .iter()
+            .filter(|n| !pending.contains_key(&n.id))
+            .map(|n| n.id.clone())
+            .collect()
+    });
+    let dir = notes_dir();
+    off_thread_in(
+        Some(s.owner),
+        move || list_folder(&dir),
+        move |files| {
+            s.scanning.set(false);
+            if let Some(files) = files {
+                take_scan(&files, from, &settled);
+            }
+            if s.rescan.take() {
+                scan();
+            }
+        },
+    );
+}
+
+/// Folds a reading of the folder into the notes. A note is trusted when it had no writing in
+/// flight when the reading started (`settled`) and none was asked for since (`from`).
+fn take_scan(files: &[(String, String)], from: u64, settled: &HashSet<String>) {
+    let s = store();
+    s.trashing
+        .borrow_mut()
+        .retain(|name| files.iter().any(|(f, _)| f == name));
+    let trusted =
+        |id: &str| settled.contains(id) && s.asked.borrow().get(id).copied().unwrap_or(0) <= from;
+    let now = s.notes.get_untracked();
+    // Decided before the reading changes `known`: a draft is the user's only against the text
+    // the shell knew.
+    let keeping: HashSet<String> = {
+        let (drafts, known) = (s.drafts.borrow(), s.known.borrow());
+        let focused = s.editing.get_untracked();
+        now.iter()
+            .filter(|n| {
+                keeps_own_text(
+                    focused == n.id,
+                    drafts.get(&n.id).map(String::as_str),
+                    known.get(&n.id).map(String::as_str),
+                )
+            })
+            .map(|n| n.id.clone())
+            .collect()
+    };
+    let edited = |id: &str| keeping.contains(id);
+    let primary = untrack(primary_output_name);
+    let folded = fold_in(
+        &now,
+        files,
+        &mut s.known.borrow_mut(),
+        &trusted,
+        &edited,
+        &s.trashing.borrow(),
+        &primary,
+    );
+    if folded.notes != now {
+        let gone = |id: &str| !id.is_empty() && !folded.notes.iter().any(|n| n.id == id);
+        if s.editing.with_untracked(|e| gone(e)) {
+            s.editing.set(String::new());
+        }
+        if s.confirming.with_untracked(|c| gone(c)) {
+            s.confirming.set(String::new());
+        }
+        s.notes.set(folded.notes);
+    }
+    // The text from outside wins: a draft of the note would write the older text back.
+    {
+        let mut drafts = s.drafts.borrow_mut();
+        for (id, _) in &folded.shown {
+            drafts.remove(id);
+        }
+        forget_saved_drafts(&mut drafts, &s.known.borrow());
+    }
+    // The view keeps its own text: a note changed outside must reach its editor. The editor's
+    // change event is no typing (`pushing`): a draft of it would only write the same text.
+    for (id, text) in folded.shown {
+        if let Some(h) = handle(&id) {
+            h.owner.with(|| {
+                let old = h.editor.text();
+                if old != text {
+                    s.pushing.set(true);
+                    h.editor.replace(0..old.len(), &text);
+                    s.pushing.set(false);
+                }
+            });
         }
     }
-    list
-}
-
-/// Reads the file. On a worker only. A file that is there but cannot be read as notes is copied
-/// aside first, since the next writing replaces it.
-fn load() -> Vec<Note> {
-    let text = match std::fs::read_to_string(path()) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
-        Err(_) => {
-            keep_aside();
-            return Vec::new();
-        }
-    };
-    parse(&text).unwrap_or_else(|| {
-        keep_aside();
-        Vec::new()
-    })
-}
-
-/// Copies the file to `notes.json.unreadable`. On a worker only.
-fn keep_aside() {
-    let _ = std::fs::copy(path(), path().with_extension("json.unreadable"));
-}
-
-/// The number of the last writing that reached the file: a writing that comes after a newer one
-/// is dropped, so the file always ends with the notes as they were last.
-static WRITTEN: Mutex<u64> = Mutex::new(0);
-
-/// Whether writing `number` is still worth it, after `written`.
-fn newer(number: u64, written: u64) -> bool {
-    number > written
+    sync();
 }
 
 /// The typed texts put into their notes. A draft of a note that is gone is dropped.
@@ -389,19 +915,22 @@ fn to_front(notes: &mut Vec<Note>, id: &str) -> bool {
     }
 }
 
-/// Changes the notes, with what was typed so far, then writes them.
+/// Changes the notes, with what was typed so far, then writes what changed.
 fn change_notes(f: impl FnOnce(&mut Vec<Note>)) {
     let s = store();
+    if let Some(timer) = s.timer.take() {
+        timer.dispose();
+    }
     let drafts = std::mem::take(&mut *s.drafts.borrow_mut());
     s.notes.update(|notes| {
         apply_drafts(notes, drafts);
         f(notes);
     });
-    save();
+    sync();
 }
 
-/// Changes one note, then writes them all. The note's view keeps its own state, so this rebuilds
-/// nothing: the note being typed in keeps its cursor.
+/// Changes one note, then writes what changed. The note's view keeps its own state, so this
+/// rebuilds nothing: the note being typed in keeps its cursor.
 fn change_note(id: &str, f: impl FnOnce(&mut Note)) {
     change_notes(|notes| {
         if let Some(note) = notes.iter_mut().find(|n| n.id == id) {
@@ -410,18 +939,23 @@ fn change_note(id: &str, f: impl FnOnce(&mut Note)) {
     });
 }
 
-/// Writes what was typed and not written yet, now.
+/// Writes what was typed and not written yet, now. Without a draft it still writes a note whose
+/// file changed while it was typed in: the editor wins.
 fn flush() {
     if store().drafts.borrow().is_empty() {
-        return;
+        sync();
+    } else {
+        change_notes(|_| {});
     }
-    change_notes(|_| {});
 }
 
 /// A note's text changed: it is kept in the store at once, and written a moment after the last
 /// change.
 fn typed(id: &str, text: &str) {
     let s = store();
+    if s.pushing.get() {
+        return;
+    }
     s.drafts.borrow_mut().insert(id.to_owned(), text.to_owned());
     if let Some(timer) = s.timer.take() {
         timer.dispose();
@@ -436,45 +970,64 @@ fn typed(id: &str, text: &str) {
     s.timer.set(Some(root));
 }
 
-/// Writes the notes, on a worker: the text is made here, the file there.
-fn save() {
+fn next_number(s: &Store) -> u64 {
+    let number = s.writes.get() + 1;
+    s.writes.set(number);
+    number
+}
+
+/// Writes, on workers, the file of each note whose text is not the one known, and the layout
+/// when it changed.
+fn sync() {
     let s = store();
-    if let Some(timer) = s.timer.take() {
-        timer.dispose();
-    }
     if !s.loaded.get() {
         s.changed_early.set(true);
         return;
     }
-    let list: Vec<Value> = s
-        .notes
-        .with_untracked(|n| n.iter().map(Note::to_json).collect());
-    let text = serde_json::to_string(&Value::Array(list)).unwrap_or_default() + "\n";
-    let number = s.saves.get() + 1;
-    s.saves.set(number);
-    off_thread_in(Some(s.owner), move || write(number, &text), |()| {});
+    let changed: Vec<(String, String)> = s.notes.with_untracked(|notes| {
+        let known = s.known.borrow();
+        notes
+            .iter()
+            .filter(|n| known.get(&n.id) != Some(&n.text))
+            .map(|n| (n.id.clone(), n.text.clone()))
+            .collect()
+    });
+    let dir = notes_dir();
+    for (id, text) in changed {
+        write_later(s, &dir, id, text);
+    }
+    let layout = s.notes.with_untracked(|n| format_layout(n));
+    if *s.layout_text.borrow() != layout {
+        let number = next_number(s);
+        s.layout_text.replace(layout.clone());
+        off_thread_in(
+            Some(s.owner),
+            move || write_layout(number, &layout),
+            |()| {},
+        );
+    }
 }
 
-/// Writes the file whole (a partial file, synced, then renamed over it), unless a newer writing
-/// did. On a worker only.
-fn write(number: u64, text: &str) {
-    use std::io::Write;
-    let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
-    if !newer(number, *written) {
-        return;
-    }
-    let _ = std::fs::create_dir_all(state_dir());
-    let partial = path().with_extension("json.partial");
-    let wrote = std::fs::File::create(&partial)
-        .and_then(|mut file| {
-            file.write_all(text.as_bytes())?;
-            file.sync_all()
-        })
-        .is_ok();
-    if wrote {
-        let _ = std::fs::rename(&partial, path());
-    }
-    *written = number;
+fn write_later(s: &'static Store, dir: &Path, id: String, text: String) {
+    let number = next_number(s);
+    s.asked.borrow_mut().insert(id.clone(), number);
+    *s.pending.borrow_mut().entry(id.clone()).or_insert(0) += 1;
+    s.known.borrow_mut().insert(id.clone(), text.clone());
+    let dir = dir.to_owned();
+    let name = id.clone();
+    off_thread_in(
+        Some(s.owner),
+        move || write_note(&dir, &name, &text, number),
+        move |()| {
+            let mut pending = s.pending.borrow_mut();
+            if let Some(count) = pending.get_mut(&id) {
+                *count -= 1;
+                if *count == 0 {
+                    pending.remove(&id);
+                }
+            }
+        },
+    );
 }
 
 // ----- screens ---------------------------------------------------------------------------------
@@ -594,10 +1147,15 @@ fn find(id: &str) -> Option<Note> {
 
 /// A new empty note at a point of a screen, which takes the keyboard.
 pub fn add(screen: &str, x: f32, y: f32) {
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let id = format!("{stamp:x}");
+    let s = store();
+    let id = s.notes.with_untracked(|notes| {
+        let (trashing, known) = (s.trashing.borrow(), s.known.borrow());
+        unique_name(&stamp_name(&LocalTime::now()), |name| {
+            notes.iter().any(|n| n.id == name)
+                || trashing.contains(name)
+                || known.contains_key(name)
+        })
+    });
     let note = Note {
         id: id.clone(),
         screen: screen.to_owned(),
@@ -608,7 +1166,6 @@ pub fn add(screen: &str, x: f32, y: f32) {
         color: NoteColor::default(),
         text: String::new(),
     };
-    let s = store();
     change_notes(|notes| notes.push(note));
     s.last_added.set(id.clone());
     s.editing.set(id);
@@ -633,16 +1190,37 @@ fn add_beside(id: &str) {
     change_note(&new, |n| n.color = note.color);
 }
 
+/// Removes a note and its line, and its file: an empty one at once, one with text to the
+/// Recycle Bin.
 fn remove(id: &str) {
     let s = store();
     s.drafts.borrow_mut().remove(id);
+    // Until a reading of the folder no longer finds it, its file is no new note.
+    s.trashing.borrow_mut().insert(id.to_owned());
     change_notes(|notes| notes.retain(|n| n.id != id));
+    s.known.borrow_mut().remove(id);
     if s.editing.get_untracked() == id {
         s.editing.set(String::new());
     }
     if s.confirming.get_untracked() == id {
         s.confirming.set(String::new());
     }
+    let number = next_number(s);
+    s.asked.borrow_mut().insert(id.to_owned(), number);
+    let path = notes_dir().join(id);
+    let name = id.to_owned();
+    off_thread_in(
+        Some(s.owner),
+        move || {
+            let dir = path.parent().unwrap_or(Path::new("/")).to_owned();
+            remove_note_file(&dir, &name, number).then_some(path)
+        },
+        |trash: Option<PathBuf>| {
+            if let Some(path) = trash {
+                trash_paths(&[&path.to_string_lossy()]);
+            }
+        },
+    );
 }
 
 /// Delete: at once for an empty note, after a question for one with text.
@@ -1038,9 +1616,15 @@ fn note_view(note: Note, desk: Desk) -> Div {
         .on_focus_change({
             let id = id.clone();
             move |focused| {
+                let s = store();
                 if focused {
-                    store().editing.set_if_changed(id.to_string());
+                    s.editing.set_if_changed(id.to_string());
                 } else {
+                    // A note without the keyboard is not being typed in: from now on a change of
+                    // its file from outside wins.
+                    if s.editing.get_untracked() == *id {
+                        s.editing.set(String::new());
+                    }
                     // Whatever takes the keyboard next, what was typed is written now.
                     flush();
                 }
@@ -1271,14 +1855,356 @@ mod tests {
         assert!(!newer(2, 2));
     }
 
-    #[test]
-    fn a_note_is_written_and_read_back_with_its_colour() {
-        let mut n = note("a", "hello\nworld");
-        n.color = NoteColor::Purple;
-        assert_eq!(Note::from_json(&n.to_json(), "x"), Some(n));
-        for c in NoteColor::ALL {
-            assert_eq!(NoteColor::from_name(c.name()), Some(c));
+    fn file(name: &str, text: &str) -> (String, String) {
+        (name.to_owned(), text.to_owned())
+    }
+
+    fn ids(notes: &[Note]) -> Vec<&str> {
+        notes.iter().map(|n| n.id.as_str()).collect()
+    }
+
+    /// A clock with a fixed day, whose second is the time's: enough to tell names apart.
+    fn local(unix: i64) -> LocalTime {
+        LocalTime {
+            year: 2026,
+            month: 12,
+            day: 1,
+            hour: 17,
+            minute: 45,
+            second: (unix % 60) as u8,
+            weekday: 2,
+            unix,
         }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("shell-notes-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_layout_line_reads_back_with_its_colour() {
+        for c in NoteColor::ALL {
+            let mut n = note("2026-12-01 17.45.12.txt", "");
+            n.color = c;
+            n.screen = "HDMI-A-1".to_owned();
+            n.x = -12.0;
+            let line = format_line(&n);
+            assert_eq!(line.matches('\t').count(), 6);
+            assert_eq!(parse_line(&line), Some(n));
+        }
+    }
+
+    #[test]
+    fn a_control_character_in_a_screen_name_cannot_split_a_line() {
+        let mut n = note("a.txt", "");
+        n.screen = "odd\tname\n".to_owned();
+        let layout = format_layout(&[n]);
+        assert_eq!(layout.lines().count(), 1);
+        assert_eq!(parse_layout(&layout)[0].screen, "odd name ");
+    }
+
+    #[test]
+    fn malformed_layout_lines_are_dropped_and_the_others_kept() {
+        let text = "a.txt\tDP-1\t1\t2\t220\t200\tyellow\n\
+                    too\tfew\n\
+                    b.txt\tDP-1\tx\t2\t220\t200\tblue\n\
+                    c.txt\tDP-1\t1\t2\t220\t200\tchartreuse\n\
+                    .hidden.txt\tDP-1\t1\t2\t220\t200\tblue\n\
+                    d.txt\tDP-1\t1\t2\t220\t200\tblue\textra\n\
+                    e.txt\t\t5\t6\t10\t10\tpink\n\
+                    \n";
+        let notes = parse_layout(text);
+        assert_eq!(ids(&notes), ["a.txt", "e.txt"]);
+        assert_eq!(notes[1].screen, "");
+        assert_eq!((notes[1].width, notes[1].height), (MIN_WIDTH, MIN_HEIGHT));
+        assert_eq!(notes[1].color, NoteColor::Pink);
+    }
+
+    #[test]
+    fn only_visible_text_files_are_notes() {
+        assert!(is_note_name("2026-12-01 17.45.12.txt"));
+        assert!(is_note_name("groceries.txt"));
+        for name in [
+            ".txt",
+            ".hidden.txt",
+            ".#lock.txt",
+            "#autosave.txt#",
+            "backup.txt~",
+            "a.txt.swp",
+            ".a.txt.partial",
+            "picture.png",
+            "tab\there.txt",
+        ] {
+            assert!(!is_note_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_file_name_is_the_local_time_with_a_number_on_a_clash() {
+        let t = local(1_796_000_012);
+        assert_eq!(stamp_name(&t), "2026-12-01 17.45.32");
+        let taken = ["x.txt".to_owned(), "x (2).txt".to_owned()];
+        assert_eq!(unique_name("y", |n| taken.iter().any(|t| t == n)), "y.txt");
+        assert_eq!(
+            unique_name("x", |n| taken.iter().any(|t| t == n)),
+            "x (3).txt"
+        );
+    }
+
+    #[test]
+    fn the_layout_meets_the_files() {
+        let mut first = note("b.txt", "");
+        first.color = NoteColor::Blue;
+        let lines = vec![
+            first.clone(),
+            note("gone.txt", ""),
+            note("a.txt", ""),
+            note("b.txt", ""),
+        ];
+        let files = [
+            file("a.txt", "A"),
+            file("b.txt", "B"),
+            file("new 1.txt", "N1"),
+            file("new 2.txt", ""),
+        ];
+        let notes = meet(lines, &files, "DP-2");
+        assert_eq!(ids(&notes), ["b.txt", "a.txt", "new 1.txt", "new 2.txt"]);
+        assert_eq!(notes[0].color, NoteColor::Blue);
+        assert_eq!(notes[0].text, "B");
+        assert_eq!(notes[1].text, "A");
+        assert_eq!(notes[2].screen, "DP-2");
+        assert_eq!(notes[2].color, NoteColor::Yellow);
+        assert_eq!((notes[2].x, notes[2].y), cascade(0));
+        assert_eq!((notes[3].x, notes[3].y), cascade(1));
+        assert_ne!(cascade(0), cascade(1));
+    }
+
+    #[test]
+    fn a_reading_of_the_folder_folds_into_the_notes() {
+        let notes = vec![
+            note("outside.txt", "old"),
+            note("typing.txt", "mine"),
+            note("in flight.txt", "newer"),
+            note("deleted.txt", "x"),
+            note("same.txt", "s"),
+        ];
+        let mut known: HashMap<String, String> = notes
+            .iter()
+            .map(|n| (n.id.clone(), n.text.clone()))
+            .collect();
+        known.insert("in flight.txt".to_owned(), "newer".to_owned());
+        let files = [
+            file("outside.txt", "changed"),
+            file("typing.txt", "theirs"),
+            file("in flight.txt", "older"),
+            file("same.txt", "s"),
+            file("added.txt", "hello"),
+            file("trashed.txt", "bye"),
+        ];
+        let trusted = |id: &str| id != "in flight.txt";
+        let edited = |id: &str| id == "typing.txt";
+        let trashing = HashSet::from(["trashed.txt".to_owned()]);
+        let folded = fold_in(
+            &notes, &files, &mut known, &trusted, &edited, &trashing, "DP-1",
+        );
+        assert_eq!(
+            ids(&folded.notes),
+            [
+                "outside.txt",
+                "typing.txt",
+                "in flight.txt",
+                "same.txt",
+                "added.txt"
+            ]
+        );
+        assert_eq!(folded.notes[0].text, "changed");
+        // The editor wins, and its next writing replaces the file.
+        assert_eq!(folded.notes[1].text, "mine");
+        assert_eq!(known["typing.txt"], "theirs");
+        // A reading from before the shell's own writing changes nothing.
+        assert_eq!(folded.notes[2].text, "newer");
+        assert_eq!(known["in flight.txt"], "newer");
+        assert_eq!(folded.notes[4].text, "hello");
+        assert_eq!(known["added.txt"], "hello");
+        assert!(!known.contains_key("deleted.txt"));
+        assert_eq!(
+            folded.shown,
+            vec![("outside.txt".to_owned(), "changed".to_owned())]
+        );
+        // The same reading again changes nothing.
+        let again = fold_in(
+            &folded.notes,
+            &files,
+            &mut known,
+            &trusted,
+            &edited,
+            &trashing,
+            "DP-1",
+        );
+        assert_eq!(again.notes, folded.notes);
+        assert!(again.shown.is_empty());
+    }
+
+    #[test]
+    fn only_a_focused_note_with_unsaved_text_keeps_it_over_an_outside_change() {
+        // Focused, typed and not written yet: the editor wins.
+        assert!(keeps_own_text(true, Some("typed"), Some("saved")));
+        assert!(keeps_own_text(true, Some("typed"), None));
+        // Without the keyboard, or with nothing new typed, the file wins.
+        assert!(!keeps_own_text(false, Some("typed"), Some("saved")));
+        assert!(!keeps_own_text(true, None, Some("saved")));
+        assert!(!keeps_own_text(true, Some("saved"), Some("saved")));
+        assert!(!keeps_own_text(false, None, None));
+    }
+
+    #[test]
+    fn a_saved_draft_is_no_draft() {
+        let known = HashMap::from([
+            ("a.txt".to_owned(), "saved".to_owned()),
+            ("b.txt".to_owned(), "saved".to_owned()),
+        ]);
+        let mut drafts = HashMap::from([
+            ("a.txt".to_owned(), "saved".to_owned()),
+            ("b.txt".to_owned(), "typed".to_owned()),
+            ("c.txt".to_owned(), "new".to_owned()),
+        ]);
+        forget_saved_drafts(&mut drafts, &known);
+        let mut left: Vec<&str> = drafts.keys().map(String::as_str).collect();
+        left.sort();
+        assert_eq!(left, ["b.txt", "c.txt"]);
+    }
+
+    #[test]
+    fn a_blurred_note_takes_the_outside_text() {
+        // The live bug: typed, saved, the keyboard gone, then the file changed outside.
+        let saved = "First old note\nsecond line typed";
+        let notes = vec![note("blue.txt", saved)];
+        let mut known = HashMap::from([("blue.txt".to_owned(), saved.to_owned())]);
+        let files = [file("blue.txt", "Changed outside again\n")];
+        let folded = fold_in(
+            &notes,
+            &files,
+            &mut known,
+            &|_| true,
+            &|_| keeps_own_text(false, None, Some(saved)),
+            &HashSet::new(),
+            "DP-1",
+        );
+        assert_eq!(folded.notes[0].text, "Changed outside again\n");
+        assert_eq!(known["blue.txt"], "Changed outside again\n");
+        assert_eq!(
+            folded.shown,
+            vec![("blue.txt".to_owned(), "Changed outside again\n".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_note_not_trusted_stays_without_its_file() {
+        let notes = vec![note("just made.txt", "")];
+        let mut known = HashMap::new();
+        let folded = fold_in(
+            &notes,
+            &[],
+            &mut known,
+            &|_| false,
+            &|_| false,
+            &HashSet::new(),
+            "DP-1",
+        );
+        assert_eq!(ids(&folded.notes), ["just made.txt"]);
+    }
+
+    #[test]
+    fn the_former_notes_take_the_time_of_their_id() {
+        let seconds: i64 = 1_796_000_012;
+        let id = format!("{:x}", seconds as u128 * 1_000_000_000 + 345);
+        assert_eq!(id_time(&id), Some(seconds));
+        assert_eq!(id_time("a"), None);
+        assert_eq!(id_time("restored-2"), None);
+        let json = format!(
+            r#"[{{"id":"{id}","screen":"DP-1","x":10,"y":20,"width":300,"height":250,"color":"green","text":"one"}},
+                {{"id":"{id}","text":"same second"}},
+                {{"id":"restored","text":"no time"}}]"#
+        );
+        let mut taken = HashSet::from(["2026-12-01 17.45.25.txt".to_owned()]);
+        let notes = convert(parse(&json).unwrap(), 1_796_000_005, local, &mut taken);
+        assert_eq!(
+            ids(&notes),
+            [
+                "2026-12-01 17.45.32.txt",
+                "2026-12-01 17.45.32 (2).txt",
+                "2026-12-01 17.45.25 (2).txt",
+            ]
+        );
+        assert_eq!(notes[0].color, NoteColor::Green);
+        assert_eq!((notes[0].x, notes[0].width), (10.0, 300.0));
+        assert_eq!(notes[0].text, "one");
+        assert_eq!(taken.len(), 4);
+    }
+
+    #[test]
+    fn the_former_file_is_converted_once() {
+        let root = scratch("migrate");
+        let (state, dir) = (root.join("state"), root.join("Notes"));
+        std::fs::create_dir_all(&state).unwrap();
+        let json = r#"[{"id":"x","screen":"DP-1","x":1,"y":2,"width":220,"height":200,"color":"pink","text":"a\tb\nc"},
+                       {"id":"y","text":""}]"#;
+        std::fs::write(state.join("notes.json"), json).unwrap();
+        std::fs::write(state.join("notes.json.unreadable"), "kept").unwrap();
+        migrate(&state, &dir, local);
+        assert!(!state.join("notes.json").exists());
+        assert!(state.join("notes.json.unreadable").exists());
+        let files = list_folder(&dir).unwrap();
+        let layout = std::fs::read_to_string(layout_path(&state)).unwrap();
+        let notes = meet(parse_layout(&layout), &files, "DP-1");
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[0].text, "a\tb\nc");
+        assert_eq!(notes[0].color, NoteColor::Pink);
+        assert_eq!(notes[1].text, "");
+        // A layout there: a notes.json is left alone.
+        std::fs::write(state.join("notes.json"), json).unwrap();
+        migrate(&state, &dir, local);
+        assert!(state.join("notes.json").exists());
+        assert_eq!(list_folder(&dir).unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_folder_not_made_yet_is_empty_and_hidden_files_are_left_out() {
+        let root = scratch("list");
+        assert_eq!(list_folder(&root.join("missing")), Some(Vec::new()));
+        std::fs::write(root.join("b.txt"), "B").unwrap();
+        std::fs::write(root.join("a.txt"), "A").unwrap();
+        std::fs::write(root.join(".a.txt.partial"), "P").unwrap();
+        std::fs::write(root.join("a.txt~"), "T").unwrap();
+        std::fs::create_dir(root.join("folder.txt")).unwrap();
+        assert_eq!(
+            list_folder(&root),
+            Some(vec![file("a.txt", "A"), file("b.txt", "B")])
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_writing_older_than_a_removal_does_not_make_the_file_again() {
+        let root = scratch("remove");
+        let name = format!("remove-{}.txt", std::process::id());
+        write_note(&root, &name, "text", 10);
+        assert_eq!(std::fs::read_to_string(root.join(&name)).unwrap(), "text");
+        write_note(&root, &name, "older", 9);
+        assert_eq!(std::fs::read_to_string(root.join(&name)).unwrap(), "text");
+        // With text: left for the Recycle Bin.
+        assert!(remove_note_file(&root, &name, 11));
+        write_note(&root, &name, "", 12);
+        // Empty: removed at once, and a writing asked before cannot bring it back.
+        assert!(!remove_note_file(&root, &name, 13));
+        assert!(!root.join(&name).exists());
+        write_note(&root, &name, "late", 12);
+        assert!(!root.join(&name).exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
