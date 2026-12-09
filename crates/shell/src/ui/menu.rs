@@ -385,6 +385,42 @@ fn line_row(state: MenuState, i: usize, line: &MenuLine, gutter: bool, choosable
 
 /// The pin at the end of a jump list line, shown while `shown` says so (the line is lit): a
 /// press runs `toggle`, and goes no further than the pin.
+/// A row's description, in muted text after its label: it takes the room the label leaves, and
+/// an ellipsis ends it when it is wider than that room.
+fn description(words: String) -> Div {
+    // AntiWebUI has no `text-overflow`: compare the text's own width with its room, both known
+    // from layout, so that no text is measured here. The room is the box that holds the
+    // ellipsis too, so that showing the ellipsis does not change what decides it.
+    let room = signal(0.0f32);
+    let width = signal(0.0f32);
+    let cut = memo(move || width.get() > room.get() + 0.5);
+    div()
+        .flex_1()
+        .min_w(0.0)
+        .ml(DESCRIPTION_GAP)
+        .flex()
+        .flex_row()
+        .items_center()
+        .dyn_style(|s| {
+            s.font_family(font())
+                .text_size(theme().font_size)
+                .text_color(scheme().text_muted)
+        })
+        .on_resized(move |w, _| room.set_if_changed(w))
+        .child(
+            div().flex_1().min_w(0.0).flex().overflow_clip().child(
+                div()
+                    .flex_none()
+                    .on_resized(move |w, _| width.set_if_changed(w))
+                    .child(words),
+            ),
+        )
+        .child(show(
+            move || cut.get(),
+            || div().flex_none().child("\u{2026}"),
+        ))
+}
+
 fn pin_button(pinned: bool, toggle: Rc<dyn Fn()>, shown: impl Fn() -> bool + 'static) -> Div {
     let ui = Interaction::new();
     div()
@@ -441,7 +477,13 @@ pub struct RowLook {
     /// The letters of the label a search matched (indices in characters): highlighted, as a
     /// highlighter pen would, in [`MATCH`] behind [`MATCH_TEXT`].
     pub marks: Vec<usize>,
+    /// What the row's thing is, in muted text after the label; it gives way to the label and
+    /// ends with an ellipsis when it has no room. Empty: none.
+    pub description: String,
 }
+
+/// The room between a row's label and its description.
+const DESCRIPTION_GAP: f32 = 10.0;
 
 /// The highlight behind the letters a search matched: a warm yellow, and dark letters on it, so
 /// that it reads on the light rows of Aero and on the dark ones of Kernel alike.
@@ -509,11 +551,8 @@ pub fn menu_row(
     let words = text_fn(label);
     let (bold, places) = (look.bold, look.places);
     let marks = look.marks.clone();
-    let label = div()
-        .flex_1()
-        .min_w(0.0)
-        .overflow_clip()
-        .whitespace_nowrap()
+    let name = div()
+        .flex_none()
         .dyn_style(move |s| {
             let t = theme();
             let c = scheme();
@@ -545,6 +584,21 @@ pub fn menu_row(
             })
             .into_view()
         }));
+    // The name keeps its width: only a name wider than the row alone is clipped.
+    let label = div()
+        .flex_1()
+        .min_w(0.0)
+        .flex()
+        .flex_row()
+        .items_center()
+        .overflow_clip()
+        .whitespace_nowrap()
+        .child(name);
+    let label = if look.description.is_empty() {
+        label
+    } else {
+        label.child(description(look.description))
+    };
     let row = div()
         .relative()
         .flex_none()

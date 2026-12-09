@@ -59,18 +59,13 @@ pub fn popup_frame() -> Div {
         })
 }
 
-/// The box of a tooltip: the popup's gradient with `item_radius` corners, outlined with the
-/// accent in Kernel and with `popup_outline` in Aero. Small text in the clock's face, lines
-/// kept as they are. For a tooltip with more than a line of text in it; see
-/// [`shell_tooltip`] for one of text.
-pub fn tooltip_frame() -> Div {
+/// The look of a tooltip: the popup's gradient with `item_radius` corners, outlined with the
+/// accent in Kernel and with `popup_outline` in Aero, small text in the clock's face.
+fn tooltip_box() -> Div {
     div()
         .flex()
         .flex_col()
         .border(1.0)
-        .px(8.0)
-        .py(5.0)
-        .whitespace_nowrap()
         .select_none()
         .fill(|| {
             let c = scheme();
@@ -97,6 +92,12 @@ pub fn tooltip_frame() -> Div {
         })
 }
 
+/// The box of a tooltip ([`tooltip_box`]), its lines kept as they are. For a tooltip with more
+/// than a line of text in it; see [`shell_tooltip`] for one of text.
+pub fn tooltip_frame() -> Div {
+    tooltip_box().px(8.0).py(5.0).whitespace_nowrap()
+}
+
 /// `target` with a tooltip of `label` (lines split by `\n`): it shows once the pointer has
 /// rested on `target` for 600 ms, `placement` from it, and goes when the pointer leaves or
 /// presses. For something on the bar, give `away_from_bar(Align::Center)`. The text is read
@@ -112,6 +113,52 @@ pub fn shell_tooltip(
     label: impl Fn() -> String + 'static,
 ) -> Div {
     let label: Rc<dyn Fn() -> String> = Rc::new(label);
+    let wanted = label.clone();
+    on_rest(
+        target,
+        placement,
+        move || !wanted().is_empty(),
+        move || {
+            let label = label.clone();
+            tooltip_frame()
+                .child(text(move || label()))
+                .access(|a| a.role(Role::Tooltip))
+        },
+    )
+}
+
+/// `target` with a tooltip that `content` fills, in a tooltip's box that wraps its text and is
+/// at most `max_width` wide. It shows and goes as [`shell_tooltip`]'s does; `content` runs
+/// only once the pointer has rested on `target`.
+pub fn rich_tooltip(
+    target: Div,
+    placement: Placement,
+    max_width: f32,
+    content: impl Fn() -> Div + 'static,
+) -> Div {
+    on_rest(
+        target,
+        placement,
+        || true,
+        move || {
+            tooltip_box()
+                .p(8.0)
+                .max_w(max_width)
+                .child(content())
+                .access(|a| a.role(Role::Tooltip))
+        },
+    )
+}
+
+/// The timer and the popup that both tooltips share: `build` makes the popup's box once the
+/// pointer has rested on `target` and while `wanted` says so.
+fn on_rest(
+    target: Div,
+    placement: Placement,
+    wanted: impl Fn() -> bool + 'static,
+    build: impl Fn() -> Div + 'static,
+) -> Div {
+    let build: Rc<dyn Fn() -> Div> = Rc::new(build);
     let gap = untrack(|| theme().popup_gap) as i32 + 2;
     let resting = signal(false);
     let wait: Rc<Cell<Option<Timeout>>> = Rc::default();
@@ -124,12 +171,16 @@ pub fn shell_tooltip(
         }
     };
     let hover_stop = stop.clone();
-    let shown = label.clone();
     target
         .on_hover(move |inside| {
             hover_stop();
             if inside {
-                wait.set(Some(set_timeout(TOOLTIP_WAIT, move || resting.set(true))));
+                wait.set(Some(set_timeout(TOOLTIP_WAIT, move || {
+                    // The target can be gone by then (a search's rows change under the pointer).
+                    if resting.is_alive() {
+                        resting.set(true);
+                    }
+                })));
             } else {
                 resting.set(false);
             }
@@ -138,20 +189,15 @@ pub fn shell_tooltip(
             stop();
             resting.set(false);
         })
-        // The label is only read while the pointer rests: no work for the other targets.
+        // `wanted` is only read while the pointer rests: no work for the other targets.
         .child(show(
-            move || resting.get() && !label().is_empty(),
+            move || resting.get() && wanted(),
             move || {
-                let label = shown.clone();
                 popup()
                     .kind(PopupKind::Tooltip)
                     .placement(placement)
                     .gap(gap)
-                    .child(
-                        tooltip_frame()
-                            .child(text(move || label()))
-                            .access(|a| a.role(Role::Tooltip)),
-                    )
+                    .child(build())
             },
         ))
 }

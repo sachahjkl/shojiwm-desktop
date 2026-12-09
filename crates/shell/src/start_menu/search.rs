@@ -3,20 +3,21 @@
 //!
 //! Before anything is typed, the rows are the programs started last, as many as the Control
 //! Panel says, then every program by name: the launcher shows them, the Start menu shows its
-//! own lists instead. While typing: the programs that match (AntiWebUI's ranking, best first),
+//! own lists instead. While typing: the programs that match (the names fuzzily, then every typed
+//! word in the other fields: `src/md/features/program-search.md`),
 //! the Control Panel's tasks, then the files of the home folder whose names hold what is typed.
 //!
 //! The ranking runs in a task for each query; an answer to an older query is dropped, and the
 //! rows of the last answer stay until the next one comes.
 
-use crate::apps::{Latest, ProgramIndex};
+use crate::apps::{Latest, Program, ProgramIndex};
 use crate::control_panel::state::find_tasks;
 use crate::fuzzy;
 use crate::paths::asset;
 use crate::power::quoted;
 use crate::settings::{home, settings};
-use crate::theme::scheme;
-use crate::ui::{MenuLine, RowLook, menu_row, with_context_menu};
+use crate::theme::{item_radius, scheme, theme};
+use crate::ui::{MenuLine, RowLook, menu_row, rich_tooltip, shell_icon, with_context_menu};
 use anti_webui::prelude::*;
 use anti_webui::shell::prelude::*;
 use std::cell::Cell;
@@ -239,14 +240,22 @@ fn rank_queries(typed: Memo<String>, ranked: Signal<Ranked>) {
 
 /// What `typed` (trimmed, not empty) finds. It goes over every program: run it in a task.
 fn rank(typed: &str, index: &ProgramIndex) -> Ranked {
-    // Fuzzy on the names, best first; then what only the programs' other words (generic name,
-    // keywords) find, as the desktop's own search ranks them.
+    // Fuzzy on the names, best first; then the programs whose other fields hold every typed
+    // word, by tier (see `Haystack`).
     let by_name: Vec<(Application, Vec<usize>)> =
         fuzzy::rank(typed, index.programs.iter(), |p| p.entry.name.clone())
             .into_iter()
             .map(|m| (m.item.entry.clone(), m.marks))
             .collect();
-    let others = apps().search(&typed.to_lowercase());
+    let words = query_words(typed);
+    let mut others: Vec<(Tier, &Program)> = index
+        .programs
+        .iter()
+        .filter_map(|p| Some((Haystack::of(p).tier(&words)?, p)))
+        .collect();
+    // Stable: a tier keeps the index's order, by name.
+    others.sort_by_key(|(tier, _)| *tier);
+    let others = others.into_iter().map(|(_, p)| p.entry.clone());
     let programs = merge_found(by_name, others, |a| a.id.clone(), PROGRAM_LIMIT)
         .into_iter()
         .map(|(a, marks)| (Found::Program(a), marks))
@@ -269,10 +278,135 @@ fn rank(typed: &str, index: &ProgramIndex) -> Ranked {
     }
 }
 
+/// How a program matched a query, best first: the field each typed word needed, the worst of
+/// them.
+type Tier = u8;
+/// The tiers, as `Haystack::fields` holds them.
+const NAME: usize = 0;
+const ALIASES: usize = 1;
+const ABOUT: usize = 2;
+const COMMAND: usize = 3;
+
+/// The typed words, in lower case.
+fn query_words(typed: &str) -> Vec<String> {
+    typed.split_whitespace().map(str::to_lowercase).collect()
+}
+
+/// The words a program can be found by, in lower case, by tier: its name; its generic name and
+/// keywords; its comment and categories; its command and desktop file id.
+#[derive(Default)]
+struct Haystack {
+    fields: [Vec<String>; 4],
+}
+
+impl Haystack {
+    fn of(program: &Program) -> Self {
+        let app = &program.entry;
+        let mut hay = Self::default();
+        hay.add(NAME, &app.name);
+        hay.add(ALIASES, app.generic_name.as_deref().unwrap_or_default());
+        for keyword in &app.keywords {
+            hay.add(ALIASES, keyword);
+        }
+        hay.add(ABOUT, app.comment.as_deref().unwrap_or_default());
+        for category in &app.categories {
+            hay.add(ABOUT, category);
+        }
+        hay.add(
+            COMMAND,
+            command_name(program.exec.as_deref().unwrap_or_default()),
+        );
+        hay.add(COMMAND, app.id.trim_end_matches(".desktop"));
+        hay
+    }
+
+    fn add(&mut self, tier: usize, text: &str) {
+        self.fields[tier].extend(field_words(text));
+    }
+
+    /// The tier `words` (in lower case) need, or `None` when one of them matches nowhere. A
+    /// word matches the start of a word of a field.
+    fn tier(&self, words: &[String]) -> Option<Tier> {
+        let mut worst = 0;
+        for word in words {
+            let best = self
+                .fields
+                .iter()
+                .position(|field| field.iter().any(|w| w.starts_with(word.as_str())))?;
+            worst = worst.max(best);
+        }
+        Some(worst as Tier)
+    }
+}
+
+/// The words of a field, in lower case: split at each character that is not a letter or a
+/// digit, a CamelCase word also giving its parts (`TextEditor`: `texteditor`, `text`, `editor`).
+fn field_words(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for word in text.split(|c: char| !c.is_alphanumeric()) {
+        if word.is_empty() {
+            continue;
+        }
+        out.push(word.to_lowercase());
+        let mut parts = Vec::new();
+        let mut part = String::new();
+        let mut last_lower = false;
+        for c in word.chars() {
+            if c.is_uppercase() && last_lower && !part.is_empty() {
+                parts.push(std::mem::take(&mut part).to_lowercase());
+            }
+            last_lower = c.is_lowercase() || c.is_ascii_digit();
+            part.push(c);
+        }
+        if !parts.is_empty() {
+            parts.push(part.to_lowercase());
+            out.extend(parts);
+        }
+    }
+    out
+}
+
+/// The file name of the program an `Exec` line runs, past an `env` and its `NAME=value` words.
+/// The rest of the line (`/nix/store/…/bin`, the arguments) is the same for many programs.
+fn command_name(exec: &str) -> &str {
+    let mut rest = exec.trim_start();
+    loop {
+        // A word in double quotes can hold spaces (`"/opt/My App/app" %F`).
+        let (word, after) = match rest.strip_prefix('"') {
+            Some(quoted) => quoted.split_once('"').unwrap_or((quoted, "")),
+            None => rest.split_once(char::is_whitespace).unwrap_or((rest, "")),
+        };
+        let name = word.rsplit('/').next().unwrap_or(word);
+        if word.is_empty() || !(name == "env" || word.contains('=')) {
+            return name;
+        }
+        rest = after.trim_start();
+    }
+}
+
+/// What a program is, for its row: the comment, else the generic name; none when it is only the
+/// name again.
+pub(super) fn description(app: &Application) -> Option<&str> {
+    describe(
+        &app.name,
+        app.comment.as_deref(),
+        app.generic_name.as_deref(),
+    )
+}
+
+fn describe<'a>(name: &str, comment: Option<&'a str>, generic: Option<&'a str>) -> Option<&'a str> {
+    [comment, generic]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .filter(|s| s.to_lowercase() != name.trim().to_lowercase())
+}
+
 /// The ranked items, then those of `more` not among them (no letters matched), at most `limit`.
 fn merge_found<T, K: Hash + Eq>(
     ranked: Vec<(T, Vec<usize>)>,
-    more: Vec<T>,
+    more: impl IntoIterator<Item = T>,
     key: impl Fn(&T) -> K,
     limit: usize,
 ) -> Vec<(T, Vec<usize>)> {
@@ -449,6 +583,10 @@ fn result_row(row: Row, pick: Signal<usize>, done: fn(), program_menus: bool) ->
         RowLook {
             heading,
             marks: row.marks.clone(),
+            description: match &row.found {
+                Found::Program(app) => description(app).unwrap_or_default().to_owned(),
+                _ => String::new(),
+            },
             ..Default::default()
         },
         selected,
@@ -457,6 +595,16 @@ fn result_row(row: Row, pick: Signal<usize>, done: fn(), program_menus: bool) ->
     if heading {
         return line;
     }
+    let line = match &row.found {
+        Found::Program(app) => {
+            let app = app.clone();
+            // Beside the row: away from the list and from the typed text above it.
+            rich_tooltip(line, Placement::RightStart, TOOLTIP_WIDTH, move || {
+                program_details(&app)
+            })
+        }
+        _ => line,
+    };
     let line = line.on_click(move |_| {
         choose(&chosen);
         done();
@@ -468,6 +616,109 @@ fn result_row(row: Row, pick: Signal<usize>, done: fn(), program_menus: bool) ->
         }
         _ => line,
     }
+}
+
+/// The widest a program's tooltip gets.
+const TOOLTIP_WIDTH: f32 = 360.0;
+/// The size of the icon in a program's tooltip.
+const TOOLTIP_ICON: f32 = 48.0;
+
+/// What a program's tooltip shows: its icon, its name, its whole description, then what its
+/// `.desktop` file says of it. An empty part is left out.
+fn program_details(app: &Application) -> Div {
+    let about = description(app).map(str::to_owned);
+    let head = div()
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(10.0)
+        .child(shell_icon(app_icon(app), TOOLTIP_ICON))
+        .child(
+            div()
+                .flex_1()
+                .min_w(0.0)
+                .flex()
+                .flex_col()
+                .gap(3.0)
+                .child(
+                    div()
+                        .dyn_style(|s| {
+                            s.font_family(crate::ui::font())
+                                .font_weight(FontWeight::BOLD)
+                                .text_size(theme().font_size + 1.0)
+                        })
+                        .child(app.name.clone()),
+                )
+                .child(about.clone().map(|words| {
+                    div()
+                        .dyn_style(|s| {
+                            s.font_family(crate::ui::font())
+                                .text_size(theme().font_size)
+                        })
+                        .child(words)
+                })),
+        );
+    // A keyword that is also a category is said once.
+    let categories: Vec<&str> = app
+        .categories
+        .iter()
+        .map(|c| c.trim())
+        .filter(|c| !c.is_empty())
+        .collect();
+    let keywords: Vec<&str> = app
+        .keywords
+        .iter()
+        .map(|k| k.trim())
+        .filter(|k| !k.is_empty() && !categories.iter().any(|c| c.eq_ignore_ascii_case(k)))
+        .collect();
+    let generic = app
+        .generic_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|g| {
+            !g.is_empty()
+                && !g.eq_ignore_ascii_case(app.name.trim())
+                && about.as_deref().is_none_or(|a| !g.eq_ignore_ascii_case(a))
+        })
+        .map(str::to_owned);
+    div()
+        .flex()
+        .flex_col()
+        .gap(6.0)
+        .child(head)
+        .child(chips(&categories, true))
+        .child(chips(&keywords, false))
+        .child(generic.map(|g| div().child(g)))
+        .child(app.terminal.then(|| div().child("Runs in a terminal")))
+        .child(
+            div()
+                .dyn_style(|s| s.text_color(scheme().text_muted))
+                .child(app.id.clone()),
+        )
+}
+
+/// Words as small chips in a row that wraps: filled for the categories, outlined for the
+/// keywords. `None` for no words.
+fn chips(words: &[&str], filled: bool) -> Option<Div> {
+    if words.is_empty() {
+        return None;
+    }
+    let row = div().flex().flex_row().flex_wrap().gap(4.0);
+    Some(words.iter().fold(row, |row, word| {
+        row.child(
+            div()
+                .px(5.0)
+                .py(1.0)
+                .border(1.0)
+                .whitespace_nowrap()
+                .dyn_style(move |s| {
+                    let c = scheme();
+                    let s = s.rounded(item_radius()).border_color(c.selection_border);
+                    if filled { s.bg(c.selection) } else { s }
+                })
+                .child((*word).to_owned()),
+        )
+    }))
 }
 
 /// The search box's placeholder, in the scheme's own colour: the field's own one is a fainter
@@ -523,6 +774,117 @@ mod tests {
     fn merging_keeps_at_most_the_limit() {
         let ranked = vec![("a", vec![]), ("b", vec![]), ("c", vec![])];
         assert_eq!(merge_found(ranked, vec!["d"], |s| *s, 2).len(), 2);
+    }
+
+    /// A program's fields as `Haystack::of` reads them.
+    fn hay(
+        name: &str,
+        generic: &str,
+        keywords: &[&str],
+        comment: &str,
+        categories: &[&str],
+        exec: &str,
+        id: &str,
+    ) -> Haystack {
+        let mut h = Haystack::default();
+        h.add(NAME, name);
+        h.add(ALIASES, generic);
+        for k in keywords {
+            h.add(ALIASES, k);
+        }
+        h.add(ABOUT, comment);
+        for c in categories {
+            h.add(ABOUT, c);
+        }
+        h.add(COMMAND, command_name(exec));
+        h.add(COMMAND, id.trim_end_matches(".desktop"));
+        h
+    }
+
+    fn gedit() -> Haystack {
+        hay(
+            "gedit",
+            "",
+            &["notepad"],
+            "Edit text files",
+            &["GNOME", "GTK", "Utility", "TextEditor"],
+            "/nix/store/abc-gedit-46/bin/gedit %U",
+            "org.gnome.gedit.desktop",
+        )
+    }
+
+    fn tier(h: &Haystack, typed: &str) -> Option<Tier> {
+        h.tier(&query_words(typed))
+    }
+
+    #[test]
+    fn every_typed_word_must_match_somewhere() {
+        let h = gedit();
+        // Neither word is in the name: "text" from the comment, "editor" from a category.
+        assert_eq!(tier(&h, "text editor"), Some(ABOUT as Tier));
+        assert_eq!(tier(&h, "Text   EDITOR"), Some(ABOUT as Tier));
+        assert_eq!(tier(&h, "text browser"), None);
+    }
+
+    #[test]
+    fn a_program_takes_the_tier_its_worst_word_needs() {
+        let h = gedit();
+        assert_eq!(tier(&h, "ged"), Some(NAME as Tier));
+        assert_eq!(tier(&h, "notepad"), Some(ALIASES as Tier));
+        assert_eq!(tier(&h, "gedit notepad"), Some(ALIASES as Tier));
+        assert_eq!(tier(&h, "utility"), Some(ABOUT as Tier));
+        assert_eq!(tier(&h, "gnome"), Some(ABOUT as Tier));
+        assert_eq!(tier(&h, "org"), Some(COMMAND as Tier));
+    }
+
+    #[test]
+    fn a_word_matches_the_start_of_a_word_only() {
+        let h = gedit();
+        // Not "dit" inside "gedit" nor "Edit", not the store path of the command.
+        assert_eq!(tier(&h, "dit"), None);
+        assert_eq!(tier(&h, "store"), None);
+        assert_eq!(tier(&h, "bin"), None);
+        assert_eq!(tier(&h, "desktop"), None);
+    }
+
+    #[test]
+    fn camel_case_words_give_their_parts() {
+        assert_eq!(
+            field_words("TextEditor; GTK"),
+            ["texteditor", "text", "editor", "gtk"]
+        );
+        assert_eq!(
+            field_words("LibreOffice-calc"),
+            ["libreoffice", "libre", "office", "calc"]
+        );
+    }
+
+    #[test]
+    fn the_command_is_the_program_s_file_name() {
+        assert_eq!(
+            command_name("/nix/store/x-firefox/bin/firefox %u"),
+            "firefox"
+        );
+        assert_eq!(
+            command_name("env GDK_BACKEND=x11 /usr/bin/foo --bar"),
+            "foo"
+        );
+        assert_eq!(command_name("\"/opt/My App/app\" %F"), "app");
+        assert_eq!(command_name(""), "");
+    }
+
+    #[test]
+    fn the_description_is_the_comment_else_the_generic_name_never_the_name() {
+        assert_eq!(
+            describe("Firefox", Some("Browse the Web"), Some("Web Browser")),
+            Some("Browse the Web")
+        );
+        assert_eq!(
+            describe("Firefox", Some("  "), Some("Web Browser")),
+            Some("Web Browser")
+        );
+        assert_eq!(describe("Files", Some("files"), None), None);
+        assert_eq!(describe("Files", None, None), None);
     }
 
     #[test]
