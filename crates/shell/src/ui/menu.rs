@@ -383,11 +383,9 @@ fn line_row(state: MenuState, i: usize, line: &MenuLine, gutter: bool, choosable
     }
 }
 
-/// The pin at the end of a jump list line, shown while `shown` says so (the line is lit): a
-/// press runs `toggle`, and goes no further than the pin.
-/// A row's description, in muted text after its label: it takes the room the label leaves, and
-/// an ellipsis ends it when it is wider than that room.
-fn description(words: String) -> Div {
+/// A row's description, in muted text after its label, the letters at `marks` highlighted: it
+/// takes the room the label leaves, and an ellipsis ends it when it is wider than that room.
+fn description(words: String, marks: Vec<usize>) -> Div {
     // AntiWebUI has no `text-overflow`: compare the text's own width with its room, both known
     // from layout, so that no text is measured here. The room is the box that holds the
     // ellipsis too, so that showing the ellipsis does not change what decides it.
@@ -412,7 +410,11 @@ fn description(words: String) -> Div {
                 div()
                     .flex_none()
                     .on_resized(move |w, _| width.set_if_changed(w))
-                    .child(words),
+                    .child(if marks.is_empty() {
+                        text(words).into_view()
+                    } else {
+                        marked_text(&words, &marks).into_view()
+                    }),
             ),
         )
         .child(show(
@@ -421,6 +423,8 @@ fn description(words: String) -> Div {
         ))
 }
 
+/// The pin at the end of a jump list line, shown while `shown` says so (the line is lit): a
+/// press runs `toggle`, and goes no further than the pin.
 fn pin_button(pinned: bool, toggle: Rc<dyn Fn()>, shown: impl Fn() -> bool + 'static) -> Div {
     let ui = Interaction::new();
     div()
@@ -480,6 +484,8 @@ pub struct RowLook {
     /// What the row's thing is, in muted text after the label; it gives way to the label and
     /// ends with an ellipsis when it has no room. Empty: none.
     pub description: String,
+    /// The letters of the description a search matched, highlighted as `marks` are.
+    pub description_marks: Vec<usize>,
 }
 
 /// The room between a row's label and its description.
@@ -597,7 +603,7 @@ pub fn menu_row(
     let label = if look.description.is_empty() {
         label
     } else {
-        label.child(description(look.description))
+        label.child(description(look.description, look.description_marks))
     };
     let row = div()
         .relative()

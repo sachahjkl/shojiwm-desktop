@@ -17,11 +17,13 @@ use crate::paths::asset;
 use crate::power::quoted;
 use crate::settings::{home, settings};
 use crate::theme::{item_radius, scheme, theme};
-use crate::ui::{MenuLine, RowLook, menu_row, rich_tooltip, shell_icon, with_context_menu};
+use crate::ui::{
+    MenuLine, RowLook, marked_text, menu_row, rich_tooltip, shell_icon, with_context_menu,
+};
 use anti_webui::prelude::*;
 use anti_webui::shell::prelude::*;
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::hash::Hash;
 use std::rc::Rc;
 use std::time::Duration;
@@ -59,6 +61,34 @@ pub(super) struct Row {
     pub pick: Option<usize>,
     /// The letters of its label the typed text matched, highlighted (`fuzzy`).
     pub marks: Vec<usize>,
+    /// For a program, the letters of its other fields the typed words matched.
+    pub detail: DetailMarks,
+}
+
+/// The letters of a program's description, categories and keywords that the typed words
+/// matched (indices in characters), highlighted on its row and in its tooltip. Computed with the
+/// ranking, in its task.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+pub(super) struct DetailMarks {
+    /// In the text [`description`] gives.
+    pub description: Vec<usize>,
+    /// By the place in `Application::categories`, in the trimmed text.
+    pub categories: Vec<Vec<usize>>,
+    /// By the place in `Application::keywords`, in the trimmed text.
+    pub keywords: Vec<Vec<usize>>,
+}
+
+impl DetailMarks {
+    fn of(app: &Application, words: &[String]) -> Self {
+        let each = |list: &[String]| list.iter().map(|s| word_marks(s.trim(), words)).collect();
+        Self {
+            description: description(app)
+                .map(|d| word_marks(d, words))
+                .unwrap_or_default(),
+            categories: each(&app.categories),
+            keywords: each(&app.keywords),
+        }
+    }
 }
 
 /// A search: what is typed, and what it finds. Each search box has its own.
@@ -92,7 +122,7 @@ pub(super) fn open_file(path: &str) {
 struct Ranked {
     /// The query, trimmed.
     query: String,
-    programs: Vec<(Found, Vec<usize>)>,
+    programs: Vec<(Found, Vec<usize>, DetailMarks)>,
     tasks: Vec<(Found, Vec<usize>)>,
 }
 
@@ -113,6 +143,18 @@ struct Rows {
 
 impl Rows {
     fn group(&mut self, title: &'static str, list: impl IntoIterator<Item = (Found, Vec<usize>)>) {
+        self.group_marked(
+            title,
+            list.into_iter()
+                .map(|(found, marks)| (found, marks, DetailMarks::default())),
+        );
+    }
+
+    fn group_marked(
+        &mut self,
+        title: &'static str,
+        list: impl IntoIterator<Item = (Found, Vec<usize>, DetailMarks)>,
+    ) {
         let mut list = list.into_iter().peekable();
         if list.peek().is_none() {
             return;
@@ -121,12 +163,14 @@ impl Rows {
             found: Found::Heading(title),
             pick: None,
             marks: Vec::new(),
+            detail: DetailMarks::default(),
         });
-        for (found, marks) in list {
+        for (found, marks, detail) in list {
             self.out.push(Row {
                 found,
                 pick: Some(self.pick),
                 marks,
+                detail,
             });
             self.pick += 1;
         }
@@ -159,7 +203,7 @@ impl Search {
                 );
             } else {
                 ranked.with(|r| {
-                    rows.group("Programs", r.programs.iter().cloned());
+                    rows.group_marked("Programs", r.programs.iter().cloned());
                     rows.group("Control Panel", r.tasks.iter().cloned());
                 });
                 files.with(|f| {
@@ -258,7 +302,10 @@ fn rank(typed: &str, index: &ProgramIndex) -> Ranked {
     let others = others.into_iter().map(|(_, p)| p.entry.clone());
     let programs = merge_found(by_name, others, |a| a.id.clone(), PROGRAM_LIMIT)
         .into_iter()
-        .map(|(a, marks)| (Found::Program(a), marks))
+        .map(|(a, marks)| {
+            let detail = DetailMarks::of(&a, &words);
+            (Found::Program(a), marks, detail)
+        })
         .collect();
     let tasks = find_tasks(typed)
         .into_iter()
@@ -339,31 +386,78 @@ impl Haystack {
     }
 }
 
-/// The words of a field, in lower case: split at each character that is not a letter or a
-/// digit, a CamelCase word also giving its parts (`TextEditor`: `texteditor`, `text`, `editor`).
+/// The words of a field, in lower case (see [`word_spans`]).
 fn field_words(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for word in text.split(|c: char| !c.is_alphanumeric()) {
-        if word.is_empty() {
-            continue;
+    word_spans(text)
+        .into_iter()
+        .map(|(_, w)| w.to_lowercase())
+        .collect()
+}
+
+/// The words of a field as written, each with the place of its first character: split at each
+/// character that is not a letter or a digit, a CamelCase word also giving its parts
+/// (`TextEditor`: `TextEditor`, `Text`, `Editor`). The ranking and the marks both read
+/// these, so that a mark shows exactly what found the program.
+fn word_spans(text: &str) -> Vec<(usize, &str)> {
+    let mut runs = Vec::new();
+    let mut start: Option<(usize, usize)> = None;
+    for (count, (byte, c)) in text.char_indices().enumerate() {
+        if c.is_alphanumeric() {
+            start.get_or_insert((byte, count));
+        } else if let Some((from, at)) = start.take() {
+            runs.push((at, &text[from..byte]));
         }
-        out.push(word.to_lowercase());
+    }
+    if let Some((from, at)) = start {
+        runs.push((at, &text[from..]));
+    }
+    let mut out = Vec::new();
+    for (at, word) in runs {
+        out.push((at, word));
         let mut parts = Vec::new();
-        let mut part = String::new();
+        let (mut part_byte, mut part_char) = (0, 0);
         let mut last_lower = false;
-        for c in word.chars() {
-            if c.is_uppercase() && last_lower && !part.is_empty() {
-                parts.push(std::mem::take(&mut part).to_lowercase());
+        for (i, (byte, c)) in word.char_indices().enumerate() {
+            if c.is_uppercase() && last_lower {
+                parts.push((at + part_char, &word[part_byte..byte]));
+                (part_byte, part_char) = (byte, i);
             }
             last_lower = c.is_lowercase() || c.is_ascii_digit();
-            part.push(c);
         }
         if !parts.is_empty() {
-            parts.push(part.to_lowercase());
+            parts.push((at + part_char, &word[part_byte..]));
             out.extend(parts);
         }
     }
     out
+}
+
+/// How many characters at the start of `word` (as written) the typed word (in lower case)
+/// matches, case ignored; `None` when `word` does not start with it.
+fn matched_chars(word: &str, typed: &str) -> Option<usize> {
+    // Lower case letter by letter: a letter's lower case can be longer than the letter.
+    let mut lower = String::new();
+    for (n, c) in word.chars().enumerate() {
+        lower.extend(c.to_lowercase());
+        if lower.len() >= typed.len() {
+            return lower.starts_with(typed).then_some(n + 1);
+        }
+    }
+    None
+}
+
+/// The characters of `text` that the typed words (in lower case) match at the start of a word,
+/// sorted, each once.
+fn word_marks(text: &str, words: &[String]) -> Vec<usize> {
+    let mut marks = BTreeSet::new();
+    for (at, word) in word_spans(text) {
+        for typed in words {
+            if let Some(n) = matched_chars(word, typed) {
+                marks.extend(at..at + n);
+            }
+        }
+    }
+    marks.into_iter().collect()
 }
 
 /// The file name of the program an `Exec` line runs, past an `env` and its `NAME=value` words.
@@ -542,7 +636,7 @@ pub(super) fn results(search: Search, pick: Signal<usize>, done: fn(), program_m
 }
 
 /// What a row is built from: its kind, what it stands for, its pick and its marks.
-type RowKey = (u8, String, Option<usize>, Vec<usize>);
+type RowKey = (u8, String, Option<usize>, Vec<usize>, DetailMarks);
 
 fn row_key(row: &Row) -> RowKey {
     let (kind, what) = match &row.found {
@@ -551,7 +645,7 @@ fn row_key(row: &Row) -> RowKey {
         Found::Task { page, text } => (2, format!("{page}:{text}")),
         Found::File(path) => (3, path.clone()),
     };
-    (kind, what, row.pick, row.marks.clone())
+    (kind, what, row.pick, row.marks.clone(), row.detail.clone())
 }
 
 fn result_row(row: Row, pick: Signal<usize>, done: fn(), program_menus: bool) -> Div {
@@ -587,6 +681,7 @@ fn result_row(row: Row, pick: Signal<usize>, done: fn(), program_menus: bool) ->
                 Found::Program(app) => description(app).unwrap_or_default().to_owned(),
                 _ => String::new(),
             },
+            description_marks: row.detail.description.clone(),
             ..Default::default()
         },
         selected,
@@ -598,9 +693,10 @@ fn result_row(row: Row, pick: Signal<usize>, done: fn(), program_menus: bool) ->
     let line = match &row.found {
         Found::Program(app) => {
             let app = app.clone();
+            let detail = row.detail.clone();
             // Beside the row: away from the list and from the typed text above it.
             rich_tooltip(line, Placement::RightStart, TOOLTIP_WIDTH, move || {
-                program_details(&app)
+                program_details(&app, &detail)
             })
         }
         _ => line,
@@ -624,8 +720,9 @@ const TOOLTIP_WIDTH: f32 = 360.0;
 const TOOLTIP_ICON: f32 = 48.0;
 
 /// What a program's tooltip shows: its icon, its name, its whole description, then what its
-/// `.desktop` file says of it. An empty part is left out.
-fn program_details(app: &Application) -> Div {
+/// `.desktop` file says of it, the letters the typed words matched highlighted. An empty part is
+/// left out.
+fn program_details(app: &Application, detail: &DetailMarks) -> Div {
     let about = description(app).map(str::to_owned);
     let head = div()
         .flex()
@@ -655,21 +752,23 @@ fn program_details(app: &Application) -> Div {
                             s.font_family(crate::ui::font())
                                 .text_size(theme().font_size)
                         })
-                        .child(words)
+                        .child(marked_text(&words, &detail.description))
                 })),
         );
+    // Each text trimmed, as `DetailMarks` marks it.
+    fn marked<'a>(
+        list: &'a [String],
+        marks: &'a [Vec<usize>],
+    ) -> impl Iterator<Item = (&'a str, &'a [usize])> {
+        list.iter()
+            .enumerate()
+            .map(move |(i, s)| (s.trim(), marks.get(i).map_or(&[][..], Vec::as_slice)))
+            .filter(|(s, _)| !s.is_empty())
+    }
+    let categories: Vec<(&str, &[usize])> = marked(&app.categories, &detail.categories).collect();
     // A keyword that is also a category is said once.
-    let categories: Vec<&str> = app
-        .categories
-        .iter()
-        .map(|c| c.trim())
-        .filter(|c| !c.is_empty())
-        .collect();
-    let keywords: Vec<&str> = app
-        .keywords
-        .iter()
-        .map(|k| k.trim())
-        .filter(|k| !k.is_empty() && !categories.iter().any(|c| c.eq_ignore_ascii_case(k)))
+    let keywords: Vec<(&str, &[usize])> = marked(&app.keywords, &detail.keywords)
+        .filter(|(k, _)| !categories.iter().any(|(c, _)| c.eq_ignore_ascii_case(k)))
         .collect();
     let generic = app
         .generic_name
@@ -699,12 +798,12 @@ fn program_details(app: &Application) -> Div {
 
 /// Words as small chips in a row that wraps: filled for the categories, outlined for the
 /// keywords. `None` for no words.
-fn chips(words: &[&str], filled: bool) -> Option<Div> {
+fn chips(words: &[(&str, &[usize])], filled: bool) -> Option<Div> {
     if words.is_empty() {
         return None;
     }
     let row = div().flex().flex_row().flex_wrap().gap(4.0);
-    Some(words.iter().fold(row, |row, word| {
+    Some(words.iter().fold(row, |row, (word, marks)| {
         row.child(
             div()
                 .px(5.0)
@@ -716,7 +815,7 @@ fn chips(words: &[&str], filled: bool) -> Option<Div> {
                     let s = s.rounded(item_radius()).border_color(c.selection_border);
                     if filled { s.bg(c.selection) } else { s }
                 })
-                .child((*word).to_owned()),
+                .child(marked_text(word, marks)),
         )
     }))
 }
@@ -856,6 +955,43 @@ mod tests {
         assert_eq!(
             field_words("LibreOffice-calc"),
             ["libreoffice", "libre", "office", "calc"]
+        );
+    }
+
+    fn marks(text: &str, typed: &str) -> Vec<usize> {
+        word_marks(text, &query_words(typed))
+    }
+
+    #[test]
+    fn marks_each_typed_word_at_a_word_start() {
+        // "text" at 5, "fil" at 10; "dit" is inside "Edit" and marks nothing.
+        assert_eq!(
+            marks("Edit text files", "TEXT fil dit"),
+            [5, 6, 7, 8, 10, 11, 12]
+        );
+        assert_eq!(marks("Edit text files", "browser"), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn overlapping_matches_mark_each_letter_once() {
+        assert_eq!(marks("Edit text", "te text t"), [5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn camel_case_parts_are_marked() {
+        assert_eq!(marks("TextEditor", "edi"), [4, 5, 6]);
+        assert_eq!(marks("TextEditor", "texted"), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(marks("LibreOffice Calc", "off ca"), [5, 6, 7, 12, 13]);
+    }
+
+    #[test]
+    fn marks_are_characters_not_bytes() {
+        // "É" is two bytes: "texte" starts at the 11th character, not the 12th byte.
+        assert_eq!(marks("Éditeur de texte", "édi TEX"), [0, 1, 2, 11, 12, 13]);
+        assert_eq!(marks("Éditeur de texte", "edi"), Vec::<usize>::new());
+        assert_eq!(
+            word_spans("Éditeur de texte"),
+            [(0, "Éditeur"), (8, "de"), (11, "texte")]
         );
     }
 

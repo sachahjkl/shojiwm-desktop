@@ -27,6 +27,8 @@ user can tell two programs of the same kind apart before starting one.
   are split at each character that is not a letter or a digit, and a CamelCase word also gives
   its parts: `TextEditor` gives `texteditor`, `text` and `editor`. Matching any part would let
   "a" or "e" find nearly every comment.
+- **The ranking and the marks read the same words** (`word_spans`: each word as written, with
+  the place of its first character). A mark therefore shows exactly what found the program.
 - **The command is the program's file name only** (`firefox` of `/nix/store/…/bin/firefox %u`,
   after an `env` and its `NAME=value` words). The whole command line holds `nix`, `store` and
   `bin`, which would find every program.
@@ -40,12 +42,19 @@ user can tell two programs of the same kind apart before starting one.
 - **The name, then the description in the muted text colour**, 10 px after it, on one line.
   The description is the comment, else the generic name, else nothing; none when it is the
   name again (case ignored), as a row says each fact once.
+- **The typed words are highlighted in the description** as the name's fuzzy letters are (the
+  same yellow marks): each typed word where it starts a word or a CamelCase part, case ignored.
+  The marks are indices in characters, not bytes ("Éditeur"). The search's task computes them
+  with the ranking (`DetailMarks`: the description, each category, each keyword), and the row
+  only draws them. The marks are part of the row's key, so a row is built again when they
+  change.
 - **The description gives way first.** The name keeps its width (it is clipped only when it
   alone is wider than the row). The description is clipped, and an ellipsis follows it when its
   width is more than its room. AntiWebUI has no `text-overflow`: the row compares the
   description's natural width with its room (`on_resized`, only on a change of size), so no
   text is measured each frame. The room is measured on a box that holds the ellipsis too, so
-  that showing the ellipsis does not change what decides it.
+  that showing the ellipsis does not change what decides it. The width is that of the laid-out
+  text, plain or with marks.
 
 ## The tooltip
 
@@ -56,6 +65,7 @@ user can tell two programs of the same kind apart before starting one.
   then the categories and the keywords as chips (a keyword that is also a category once), the
   generic name when it is neither the description nor the name, "Runs in a terminal" for a
   terminal program, and the desktop file id in small muted text. An empty part is left out.
+  The description and the chips show the row's marks.
   It is at most 360 px wide.
 - **It is built only while the pointer rests**, as `shell_tooltip` builds its text: no work for
   the other rows. `rich_tooltip` and `shell_tooltip` share the timer and the popup in
