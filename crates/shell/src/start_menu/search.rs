@@ -23,8 +23,8 @@ use crate::ui::{
 use anti_webui::prelude::*;
 use anti_webui::shell::prelude::*;
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashSet};
-use std::hash::Hash;
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -274,7 +274,9 @@ fn rank_queries(typed: Memo<String>, ranked: Signal<Ranked>) {
             ranked.set_if_changed(Ranked::default());
             return;
         }
-        task(move || rank(&query, &index)).then(move |found| {
+        // A copy for the task; a new launch does not need to sort the results again.
+        let launches = crate::apps::launch_counts();
+        task(move || rank(&query, &index, &launches)).then(move |found| {
             if latest.is_current(ticket) {
                 ranked.set_if_changed(found);
             }
@@ -283,28 +285,42 @@ fn rank_queries(typed: Memo<String>, ranked: Signal<Ranked>) {
 }
 
 /// What `typed` (trimmed, not empty) finds. It goes over every program: run it in a task.
-fn rank(typed: &str, index: &ProgramIndex) -> Ranked {
-    // Fuzzy on the names, best first; then the programs whose other fields hold every typed
-    // word, by tier (see `Haystack`).
-    let by_name: Vec<(Application, Vec<usize>)> =
-        fuzzy::rank(typed, index.programs.iter(), |p| p.entry.name.clone())
-            .into_iter()
-            .map(|m| (m.item.entry.clone(), m.marks))
-            .collect();
+/// `launches`: how often each program (by id) was started from the shell.
+fn rank(typed: &str, index: &ProgramIndex, launches: &HashMap<String, i64>) -> Ranked {
+    let query = fold(typed.trim());
     let words = query_words(typed);
-    let mut others: Vec<(Tier, &Program)> = index
+    let mut fuzzy: Vec<Option<(u32, Vec<usize>)>> = vec![None; index.programs.len()];
+    for m in fuzzy::rank(typed, index.programs.iter().enumerate(), |(_, p)| {
+        p.entry.name.clone()
+    }) {
+        fuzzy[m.item.0] = Some((m.score, m.marks));
+    }
+    let mut placed: Vec<(Place, usize)> = index
         .programs
         .iter()
-        .filter_map(|p| Some((Haystack::of(p).tier(&words)?, p)))
+        .enumerate()
+        .filter_map(|(i, p)| {
+            let app = &p.entry;
+            let place = place(
+                &query,
+                &words,
+                &app.name,
+                &Haystack::of(p),
+                fuzzy[i].as_ref().map(|(score, _)| *score),
+                launches.get(&app.id).copied().unwrap_or(0),
+            )?;
+            Some((place, i))
+        })
         .collect();
-    // Stable: a tier keeps the index's order, by name.
-    others.sort_by_key(|(tier, _)| *tier);
-    let others = others.into_iter().map(|(_, p)| p.entry.clone());
-    let programs = merge_found(by_name, others, |a| a.id.clone(), PROGRAM_LIMIT)
+    placed.sort_unstable();
+    let programs = placed
         .into_iter()
-        .map(|(a, marks)| {
-            let detail = DetailMarks::of(&a, &words);
-            (Found::Program(a), marks, detail)
+        .take(PROGRAM_LIMIT)
+        .map(|(_, i)| {
+            let app = index.programs[i].entry.clone();
+            let marks = fuzzy[i].take().map(|(_, marks)| marks).unwrap_or_default();
+            let detail = DetailMarks::of(&app, &words);
+            (Found::Program(app), marks, detail)
         })
         .collect();
     let tasks = find_tasks(typed)
@@ -325,18 +341,36 @@ fn rank(typed: &str, index: &ProgramIndex) -> Ranked {
     }
 }
 
-/// How a program matched a query, best first: the field each typed word needed, the worst of
-/// them.
-type Tier = u8;
-/// The tiers, as `Haystack::fields` holds them.
+/// The tiers, as `Haystack::fields` holds them, best first. A program's tier is the worst
+/// field one of the typed words needed.
 const NAME: usize = 0;
 const ALIASES: usize = 1;
 const ABOUT: usize = 2;
 const COMMAND: usize = 3;
 
-/// The typed words, in lower case.
+/// The typed words, folded ([`fold`]).
 fn query_words(typed: &str) -> Vec<String> {
-    typed.split_whitespace().map(str::to_lowercase).collect()
+    typed.split_whitespace().map(fold).collect()
+}
+
+/// A character as the search compares it: in lower case, without its accent ("É": "e"), a
+/// combining mark dropped. Each character folds on its own, so that a match maps back to the
+/// characters of the text as written. Nucleo's table maps one letter to one letter (as its own
+/// matching of the names does), and a ligature ("œ", "ß") stays one letter: no place moves.
+fn fold_char(c: char) -> impl Iterator<Item = char> {
+    c.to_lowercase()
+        .map(nucleo_matcher::chars::normalize)
+        .filter(|c| !is_combining(*c))
+}
+
+/// A text folded letter by letter ([`fold_char`]).
+fn fold(text: &str) -> String {
+    text.chars().flat_map(fold_char).collect()
+}
+
+/// A combining accent: text written decomposed ("e" then U+0301) carries its accent this way.
+fn is_combining(c: char) -> bool {
+    matches!(c, '\u{0300}'..='\u{036f}')
 }
 
 /// The words a program can be found by, in lower case, by tier: its name; its generic name and
@@ -373,7 +407,14 @@ impl Haystack {
 
     /// The tier `words` (in lower case) need, or `None` when one of them matches nowhere. A
     /// word matches the start of a word of a field.
-    fn tier(&self, words: &[String]) -> Option<Tier> {
+    #[cfg(test)]
+    fn tier(&self, words: &[String]) -> Option<usize> {
+        self.found(words).map(|(tier, _)| tier)
+    }
+
+    /// The tier `words` (in lower case) need, and whether one of them is a whole word of that
+    /// tier's fields; `None` when one of them matches nowhere.
+    fn found(&self, words: &[String]) -> Option<(usize, bool)> {
         let mut worst = 0;
         for word in words {
             let best = self
@@ -382,27 +423,27 @@ impl Haystack {
                 .position(|field| field.iter().any(|w| w.starts_with(word.as_str())))?;
             worst = worst.max(best);
         }
-        Some(worst as Tier)
+        let whole = words
+            .iter()
+            .any(|word| self.fields[worst].iter().any(|w| w == word));
+        Some((worst, whole))
     }
 }
 
-/// The words of a field, in lower case (see [`word_spans`]).
+/// The words of a field, folded (see [`word_spans`], [`fold`]).
 fn field_words(text: &str) -> Vec<String> {
-    word_spans(text)
-        .into_iter()
-        .map(|(_, w)| w.to_lowercase())
-        .collect()
+    word_spans(text).into_iter().map(|(_, w)| fold(w)).collect()
 }
 
 /// The words of a field as written, each with the place of its first character: split at each
-/// character that is not a letter or a digit, a CamelCase word also giving its parts
-/// (`TextEditor`: `TextEditor`, `Text`, `Editor`). The ranking and the marks both read
+/// character that is not a letter, a digit or a combining accent, a CamelCase word also giving
+/// its parts (`TextEditor`: `TextEditor`, `Text`, `Editor`). The ranking and the marks both read
 /// these, so that a mark shows exactly what found the program.
 fn word_spans(text: &str) -> Vec<(usize, &str)> {
     let mut runs = Vec::new();
     let mut start: Option<(usize, usize)> = None;
     for (count, (byte, c)) in text.char_indices().enumerate() {
-        if c.is_alphanumeric() {
+        if c.is_alphanumeric() || is_combining(c) {
             start.get_or_insert((byte, count));
         } else if let Some((from, at)) = start.take() {
             runs.push((at, &text[from..byte]));
@@ -432,18 +473,31 @@ fn word_spans(text: &str) -> Vec<(usize, &str)> {
     out
 }
 
-/// How many characters at the start of `word` (as written) the typed word (in lower case)
-/// matches, case ignored; `None` when `word` does not start with it.
+/// How many characters at the start of `word` (as written) the typed word (folded) matches,
+/// case and accents ignored; `None` when `word` does not start with it.
 fn matched_chars(word: &str, typed: &str) -> Option<usize> {
-    // Lower case letter by letter: a letter's lower case can be longer than the letter.
-    let mut lower = String::new();
-    for (n, c) in word.chars().enumerate() {
-        lower.extend(c.to_lowercase());
-        if lower.len() >= typed.len() {
-            return lower.starts_with(typed).then_some(n + 1);
+    // Folded letter by letter: a letter can fold to more than one ("İ") or to none (a
+    // combining accent), and the count stays one of the letters as written.
+    let mut folded = String::new();
+    let mut letters = word.chars();
+    let mut count = 0;
+    for c in letters.by_ref() {
+        count += 1;
+        folded.extend(fold_char(c));
+        if folded.len() >= typed.len() {
+            break;
         }
     }
-    None
+    if !folded.starts_with(typed) {
+        return None;
+    }
+    // The accents written after the last letter matched belong to it.
+    Some(
+        count
+            + letters
+                .take_while(|c| fold_char(*c).next().is_none())
+                .count(),
+    )
 }
 
 /// The characters of `text` that the typed words (in lower case) match at the start of a word,
@@ -497,25 +551,58 @@ fn describe<'a>(name: &str, comment: Option<&'a str>, generic: Option<&'a str>) 
         .filter(|s| s.to_lowercase() != name.trim().to_lowercase())
 }
 
-/// The ranked items, then those of `more` not among them (no letters matched), at most `limit`.
-fn merge_found<T, K: Hash + Eq>(
-    ranked: Vec<(T, Vec<usize>)>,
-    more: impl IntoIterator<Item = T>,
-    key: impl Fn(&T) -> K,
-    limit: usize,
-) -> Vec<(T, Vec<usize>)> {
-    let mut seen: HashSet<K> = ranked.iter().map(|(t, _)| key(t)).collect();
-    let mut out = ranked;
-    for item in more {
-        if out.len() >= limit {
-            break;
-        }
-        if seen.insert(key(&item)) {
-            out.push((item, Vec::new()));
-        }
-    }
-    out.truncate(limit);
-    out
+/// Where a program goes in the results; the smaller comes first. The fields compare in their
+/// order (see `src/md/features/program-search.md`).
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Place {
+    /// 0: the name is the query; 1: it starts with the query; 2: every word starts a word of
+    /// the name and one is a whole word of it; 3: every word starts a word of the name; 4: a
+    /// fuzzy match of the name; 5 and on: `ALIASES`, `ABOUT`, `COMMAND`.
+    class: u8,
+    /// In a tier of the other fields: no typed word is a whole word of the tier's fields.
+    partial: bool,
+    /// Nucleo's score of a fuzzy match, the higher the better.
+    score: Reverse<u32>,
+    /// In characters.
+    name_length: usize,
+    launches: Reverse<i64>,
+    /// In lower case.
+    name: String,
+}
+
+/// The place of a program named `name`, or `None` when the query does not find it. `query` is
+/// the trimmed typed text folded ([`fold`]), `words` its words; `fuzzy` nucleo's score of the
+/// name; `launches` how often it was started from the shell.
+fn place(
+    query: &str,
+    words: &[String],
+    name: &str,
+    hay: &Haystack,
+    fuzzy: Option<u32>,
+    launches: i64,
+) -> Option<Place> {
+    let lower = fold(name.trim());
+    let found = hay.found(words);
+    let (class, partial, score) = if lower == query {
+        (0, false, 0)
+    } else if lower.starts_with(query) {
+        (1, false, 0)
+    } else if let Some((NAME, whole)) = found {
+        (if whole { 2 } else { 3 }, false, 0)
+    } else if let Some(score) = fuzzy {
+        (4, false, score)
+    } else {
+        let (tier, whole) = found?;
+        (4 + tier as u8, !whole, 0)
+    };
+    Some(Place {
+        class,
+        partial,
+        score: Reverse(score),
+        name_length: lower.chars().count(),
+        launches: Reverse(launches),
+        name: lower,
+    })
 }
 
 /// Looks for the files with `fd` in the home folder, a moment after the last key, for names that
@@ -854,25 +941,99 @@ mod tests {
     use super::*;
 
     #[test]
-    fn merges_the_other_matches_after_the_ranked_ones_once() {
-        let ranked = vec![("firefox", vec![0, 1]), ("fish", vec![0])];
-        let more = vec!["fish", "files", "thunderbird", "fonts"];
-        let merged = merge_found(ranked, more, |s| *s, 4);
+    fn order_of_shorter_names_then_launches_then_names() {
+        let named = |n: &str, launches| (n.to_owned(), named_only(n), launches);
+        let programs = [
+            named("Foot Server", 0),
+            named("Foot Client", 3),
+            named("Footnotes", 0),
+        ];
         assert_eq!(
-            merged,
-            [
-                ("firefox", vec![0, 1]),
-                ("fish", vec![0]),
-                ("files", vec![]),
-                ("thunderbird", vec![]),
-            ]
+            order("foot", &programs),
+            ["Footnotes", "Foot Client", "Foot Server"]
+        );
+    }
+
+    /// A program with a name and nothing else.
+    fn named_only(name: &str) -> Haystack {
+        hay(name, "", &[], "", &[], "", "")
+    }
+
+    /// The names of `programs` (name, fields, launches) in the order `typed` puts them, those it
+    /// does not find left out. Nucleo gives the fuzzy scores, as in `rank`.
+    fn order(typed: &str, programs: &[(String, Haystack, i64)]) -> Vec<String> {
+        let query = typed.trim().to_lowercase();
+        let words = query_words(typed);
+        let mut fuzzy = vec![None; programs.len()];
+        for m in fuzzy::rank(typed, programs.iter().enumerate(), |(_, p)| p.0.clone()) {
+            fuzzy[m.item.0] = Some(m.score);
+        }
+        let mut placed: Vec<(Place, &str)> = programs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (name, hay, launches))| {
+                Some((
+                    place(&query, &words, name, hay, fuzzy[i], *launches)?,
+                    name.as_str(),
+                ))
+            })
+            .collect();
+        placed.sort();
+        placed.into_iter().map(|(_, n)| n.to_owned()).collect()
+    }
+
+    fn program(name: &str, hay: Haystack) -> (String, Haystack, i64) {
+        (name.to_owned(), hay, 0)
+    }
+
+    #[test]
+    fn the_exact_name_comes_before_the_longer_ones() {
+        let programs = [
+            program("Foot Server", named_only("Foot Server")),
+            program("Foot Client", named_only("Foot Client")),
+            program("Foot", named_only("Foot")),
+        ];
+        assert_eq!(
+            order("foot", &programs),
+            ["Foot", "Foot Client", "Foot Server"]
         );
     }
 
     #[test]
-    fn merging_keeps_at_most_the_limit() {
-        let ranked = vec![("a", vec![]), ("b", vec![]), ("c", vec![])];
-        assert_eq!(merge_found(ranked, vec!["d"], |s| *s, 2).len(), 2);
+    fn a_name_that_starts_with_the_query_comes_before_a_name_word() {
+        let programs = [
+            program("VS Code", named_only("VS Code")),
+            program("Codec", named_only("Codec")),
+            program("Code", named_only("Code")),
+        ];
+        assert_eq!(order("code", &programs), ["Code", "Codec", "VS Code"]);
+    }
+
+    #[test]
+    fn a_name_word_comes_before_a_description() {
+        let programs = [
+            program("Apache", hay("Apache", "", &[], "HTTP server", &[], "", "")),
+            program("Foot Server", named_only("Foot Server")),
+        ];
+        assert_eq!(order("server", &programs), ["Foot Server", "Apache"]);
+    }
+
+    #[test]
+    fn a_whole_keyword_comes_before_a_keyword_start() {
+        let programs = [
+            program("Alpha", hay("Alpha", "", &["editors"], "", &[], "", "")),
+            program("Zulu", hay("Zulu", "", &["editor"], "", &[], "", "")),
+        ];
+        assert_eq!(order("editor", &programs), ["Zulu", "Alpha"]);
+    }
+
+    #[test]
+    fn all_words_in_the_name_come_before_one_in_the_description() {
+        let programs = [
+            program("Text", hay("Text", "", &[], "A small editor", &[], "", "")),
+            program("Zed Text Editor", named_only("Zed Text Editor")),
+        ];
+        assert_eq!(order("text editor", &programs), ["Zed Text Editor", "Text"]);
     }
 
     /// A program's fields as `Haystack::of` reads them.
@@ -912,7 +1073,7 @@ mod tests {
         )
     }
 
-    fn tier(h: &Haystack, typed: &str) -> Option<Tier> {
+    fn tier(h: &Haystack, typed: &str) -> Option<usize> {
         h.tier(&query_words(typed))
     }
 
@@ -920,20 +1081,20 @@ mod tests {
     fn every_typed_word_must_match_somewhere() {
         let h = gedit();
         // Neither word is in the name: "text" from the comment, "editor" from a category.
-        assert_eq!(tier(&h, "text editor"), Some(ABOUT as Tier));
-        assert_eq!(tier(&h, "Text   EDITOR"), Some(ABOUT as Tier));
+        assert_eq!(tier(&h, "text editor"), Some(ABOUT));
+        assert_eq!(tier(&h, "Text   EDITOR"), Some(ABOUT));
         assert_eq!(tier(&h, "text browser"), None);
     }
 
     #[test]
     fn a_program_takes_the_tier_its_worst_word_needs() {
         let h = gedit();
-        assert_eq!(tier(&h, "ged"), Some(NAME as Tier));
-        assert_eq!(tier(&h, "notepad"), Some(ALIASES as Tier));
-        assert_eq!(tier(&h, "gedit notepad"), Some(ALIASES as Tier));
-        assert_eq!(tier(&h, "utility"), Some(ABOUT as Tier));
-        assert_eq!(tier(&h, "gnome"), Some(ABOUT as Tier));
-        assert_eq!(tier(&h, "org"), Some(COMMAND as Tier));
+        assert_eq!(tier(&h, "ged"), Some(NAME));
+        assert_eq!(tier(&h, "notepad"), Some(ALIASES));
+        assert_eq!(tier(&h, "gedit notepad"), Some(ALIASES));
+        assert_eq!(tier(&h, "utility"), Some(ABOUT));
+        assert_eq!(tier(&h, "gnome"), Some(ABOUT));
+        assert_eq!(tier(&h, "org"), Some(COMMAND));
     }
 
     #[test]
@@ -988,11 +1149,44 @@ mod tests {
     fn marks_are_characters_not_bytes() {
         // "É" is two bytes: "texte" starts at the 11th character, not the 12th byte.
         assert_eq!(marks("Éditeur de texte", "édi TEX"), [0, 1, 2, 11, 12, 13]);
-        assert_eq!(marks("Éditeur de texte", "edi"), Vec::<usize>::new());
         assert_eq!(
             word_spans("Éditeur de texte"),
             [(0, "Éditeur"), (8, "de"), (11, "texte")]
         );
+    }
+
+    #[test]
+    fn accents_and_case_are_ignored_both_ways() {
+        assert_eq!(marks("Éditeur de texte", "edi"), [0, 1, 2]);
+        assert_eq!(marks("Editeur", "édi"), [0, 1, 2]);
+        assert_eq!(marks("Éditeur", "EDITEUR"), [0, 1, 2, 3, 4, 5, 6]);
+        assert_eq!(field_words("Éditeur"), field_words("editeur"));
+        assert_eq!(fold("Éditeur"), "editeur");
+    }
+
+    #[test]
+    fn a_decomposed_accent_stays_with_its_letter() {
+        // "E" then a combining acute: one word, and the accent marked with its letter.
+        assert_eq!(marks("E\u{301}diteur de", "edi de"), [0, 1, 2, 3, 9, 10]);
+    }
+
+    #[test]
+    fn ligatures_and_long_lower_cases_keep_the_places() {
+        // "œ", "ß" stay one letter; "İ" folds to two letters but is one character.
+        assert_eq!(marks("Œuvre édition", "edi"), [6, 7, 8]);
+        assert_eq!(marks("Œuvre", "œu"), [0, 1]);
+        assert_eq!(marks("Straße Maß", "maß"), [7, 8, 9]);
+        assert_eq!(marks("İstanbul İzmir", "izm"), [9, 10, 11]);
+    }
+
+    #[test]
+    fn the_order_ignores_accents() {
+        let programs = [
+            program("Editeurs", named_only("Editeurs")),
+            program("Éditeur", named_only("Éditeur")),
+        ];
+        assert_eq!(order("editeur", &programs), ["Éditeur", "Editeurs"]);
+        assert_eq!(order("ÉDITEUR", &programs), ["Éditeur", "Editeurs"]);
     }
 
     #[test]

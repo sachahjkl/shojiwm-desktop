@@ -12,14 +12,36 @@ user can tell two programs of the same kind apart before starting one.
 
 ## Design
 
-- **Two passes, in the search's task.** Fuzzy matching (nucleo) on the names comes first, best
-  first, as before. Then every other program whose words hold every typed word, by tier:
+- **The fields, by tier**, best first:
   1. the name (a typed word that starts one of its words);
   2. the generic name and the keywords;
   3. the comment and the categories;
   4. the command and the desktop file id.
-     A program's tier is the worst tier one of the typed words needs: each word takes the best
-     tier it matches in. Programs of one tier stay in the index's order (by name).
+
+  A program's tier is the worst tier one of the typed words needs: each word takes the best
+  tier it matches in.
+
+- **One order, as a user expects it** (`Place`, computed for each program in the search's
+  task, then one sort). "Query" is the trimmed typed text, "words" the typed words; case and
+  accents are ignored, as the marks ignore them. Best first:
+  1. the name is the query;
+  2. the name starts with the query;
+  3. every word starts a word of the name, and one word is a whole word of the name;
+  4. every word starts a word of the name;
+  5. the other fuzzy matches of the name (nucleo), by score;
+  6. the other tiers (generic name and keywords, then comment and categories, then command and
+     id); in a tier, a program where a typed word is a whole word of that tier's fields comes
+     before one where the words only start words.
+
+  Ties: the shorter name, then the program started more often from the shell, then the name.
+  "foot" gives Foot, then Foot Client and Foot Server; "code" gives Code, Codec, then VS Code.
+
+- **Nucleo's score only orders the fuzzy matches.** Alone it put "VS Code" or "Codec" before
+  "Code" when their letters scored higher, and it put every name match, however weak, before
+  a keyword that is the query exactly.
+- **The launch counts are those the shell already holds** (`apps::launch_counts`, a copy taken
+  when the query changes, passed to the task). Until the file is read they are empty, and the
+  order falls through to the name. The search never reads the file.
 - **Every typed word must match somewhere (AND).** "text editor" finds an editor whose
   name has neither word, from its categories and comment. One word that matches nowhere drops
   the program.
@@ -27,6 +49,14 @@ user can tell two programs of the same kind apart before starting one.
   are split at each character that is not a letter or a digit, and a CamelCase word also gives
   its parts: `TextEditor` gives `texteditor`, `text` and `editor`. Matching any part would let
   "a" or "e" find nearly every comment.
+- **Case and accents are folded letter by letter** (`fold_char`): lower case, nucleo's table
+  of accented letters (`chars::normalize`), and a combining accent dropped. "edi" finds and
+  marks "Éditeur", and "é" typed matches "e". Each letter of the text folds on its own, so a
+  match counts the letters as written and a mark keeps its place: the table maps one letter to
+  one, a ligature ("œ", "ß") stays one letter, and "İ" folds to two letters but is still one
+  character. A combining accent belongs to the word of its letter and is marked with it.
+  Refused: the `unicode-normalization` crate (NFD). The shell does not depend on it, and NFD
+  of a whole text would then need a map back to the letters as written.
 - **The ranking and the marks read the same words** (`word_spans`: each word as written, with
   the place of its first character). A mark therefore shows exactly what found the program.
 - **The command is the program's file name only** (`firefox` of `/nix/store/…/bin/firefox %u`,
@@ -43,7 +73,7 @@ user can tell two programs of the same kind apart before starting one.
   The description is the comment, else the generic name, else nothing; none when it is the
   name again (case ignored), as a row says each fact once.
 - **The typed words are highlighted in the description** as the name's fuzzy letters are (the
-  same yellow marks): each typed word where it starts a word or a CamelCase part, case ignored.
+  same yellow marks): each typed word where it starts a word or a CamelCase part, case and accents ignored.
   The marks are indices in characters, not bytes ("Éditeur"). The search's task computes them
   with the ranking (`DetailMarks`: the description, each category, each keyword), and the row
   only draws them. The marks are part of the row's key, so a row is built again when they

@@ -705,6 +705,12 @@ pub fn recent_programs() -> Vec<Application> {
     entries_of(&model().recent_program_ids.get())
 }
 
+/// How often each program (by id) was started from the shell, as the shell holds it now: a copy,
+/// not tracked, for the search's task. Empty until the file is read.
+pub fn launch_counts() -> HashMap<String, i64> {
+    model().launch_counts.with_untracked(HashMap::clone)
+}
+
 /// [`frequent`], leaving out the programs `pins` names.
 pub fn frequent_except(pins: &[String]) -> Vec<Application> {
     let m = model();
