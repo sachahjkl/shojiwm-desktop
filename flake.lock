@@ -206,11 +206,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795278699,
-        "narHash": "sha256-+oqJN1a9L4aSm+4Do050qpvcBq1JtGXj9LpcCnF3hwA=",
+        "lastModified": 1796808232,
+        "narHash": "sha256-x2fMbm+lA7atZEMNqubgcaZeUiNCKnWQnCIxN3uIaLg=",
         "owner": "sachahjkl",
         "repo": "ShojiWM",
-        "rev": "b33c2b8e72c13cdf55850d154a160c8a54d804a7",
+        "rev": "e0cddb79d101e6b7471d53b65b739cebf3677c8a",
         "type": "github"
       },
       "original": {
