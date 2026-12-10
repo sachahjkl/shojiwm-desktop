@@ -6,43 +6,64 @@ Lock screen page chooses it, shows it live in a small monitor, and holds its opt
 
 ## One saver, one module
 
-Each saver is a module of `crates/shell/src/savers/` that implements `Saver`:
+Each saver is a module of `crates/shell/src/savers/`. There are three kinds:
 
-- `new(width, height, options)`: the saver for a box of that size, in logical pixels. Sizes and
-  speeds scale with the box, so the preview looks like the full screen.
-- `step(dt)`: moves on by `dt` seconds, always its `step_time()`: 30 steps a second, 20 for
-  Aurora, whose slow curtains do not need more and cost the most to draw.
-- `draw(canvas)`: draws all of itself onto a `Canvas`, as filled or stroked paths and lines of
-  text, back to front.
-- `capacity()`: the most shapes and texts it draws, and `backdrop()`: the colour behind it.
-
-The solid (3D) savers implement `solid::Scene` instead (see below).
+- **A flat saver** implements `Saver`: `new(width, height, options)` for a box of that size in
+  logical pixels, `step(dt)` that moves on by `dt` seconds (always its `step_time()`: 30 steps a
+  second, 20 for Aurora), and `draw(sketch)` that puts all of itself into a `Sketch`, back to
+  front. Sizes and speeds scale with the box, so the preview looks like the full screen.
+- **A solid (3D) saver** implements `solid::Scene` (see below).
+- **Clock** is a small view of its own: two lines of text and two bars, moved by its steps.
+  Text is the toolkit's work, and a clock that drifts a pixel a step costs little.
 
 `savers::view(id, width, height)` runs one in a box. The full-screen layer and the preview call
 it the same way: there is one code path.
 
-## The canvas is immediate, the tree is retained
+## The flat savers draw on the GPU
 
-A saver draws all of itself at each step. That is simple to write, but AntiWebUI keeps a tree of
-`svg` nodes, and work there is proportional to what changes. So `view` makes `capacity()` shape
-nodes once and, after each draw, gives each node only what changed: its outline, its transform
-or its paint, each a signal set only when different.
+The flat savers first drew vector shapes into a retained `svg` tree. The toolkit rasterizes
+those strokes and fills on the CPU, every step, over the whole screen: Mystify and Aurora took a
+fifth of a core on two screens, the others 6 to 9 %. The 3D savers, on the GPU, took 2.5 %. So
+the flat savers draw with AntiWebUI's `gpu_canvas` too (`savers/flat/`).
 
-- A shape that only moves keeps its outline (`Rc<BezPath>`, compared by pointer first): the
-  renderer then reuses its coverage when the move is a whole number of pixels.
-- A shape that does not change costs nothing: the bubbles' paints, the stars of Aurora's sky, a
-  finished Neon line.
-- Many small shapes of one look go into one path (the stars of Starfield in eight brightness
-  groups): one node instead of hundreds.
+- **A `Sketch` is triangles, not paths.** A saver gives it a few kinds of shapes, in logical
+  pixels and sRGB colours: `line` and `stroke` (a polyline with round or butt ends, a colour
+  per point), `dot`, `grid` (columns of points with a colour each: a band, a curtain, a sky
+  with its stops) and `rings` (an ellipse filled by a radial gradient, one ring per stop). The
+  sketch makes the triangles on the CPU: a few thousand vertices a step.
+- **A gradient is colours at vertices.** A linear gradient is exact along a column whose
+  vertices sit at its stops; a radial gradient is exact along the radii of rings at its stops.
+  Aurora's curtains take more rows than stops, so that the colour follows the bounding box of
+  the curtain as the old gradient did.
+- **Strokes are smoothed by their own shader, fills by 4× MSAA.** Each stroke vertex carries its
+  distance from the middle line, and the fragment covers what lies within half the width, with
+  half a pixel of ramp: thin lines (Mystify's, the far stars) stay smooth as they move. A line
+  thinner than a pixel is drawn one pixel wide with less alpha. The edges of fills take the
+  multisampling (one sample on a software renderer, as for the solid savers).
+- **A polyline is one strip**, with its joins mitred: the joins of a translucent stroke (Neon's
+  glow) do not overlap, so they show no beads where pieces would add up.
+- **Blending is in sRGB, premultiplied**, as the `svg` renderer blended: the colours look as
+  before. The canvas is cleared to transparent and the box's background (black, or Bubbles'
+  dimmed screen) shows behind it.
+- **Group opacity is the canvas node's opacity** (Neon's fade): a style, not a vertex alpha, so
+  overlaps fade as one picture.
+- **One painter draws every flat saver** (`flat/painter.rs`): one pipeline, one vertex buffer
+  and one index buffer written once per step, one draw. It shares with the solid painter what
+  both need (`savers/gpu.rs`): the sample count, the multisampled target and the buffers that
+  grow.
 
-The flat savers stay on this path: vector shapes are cheap enough for them, and porting them to
-shaders would make each one WGSL for no visible gain.
+Refused:
 
-## The solid savers draw on the GPU
+- Keeping the `svg` tree with fewer nodes: the cost is the rasterizing of the pixels, not the
+  nodes.
+- A shader per saver (an analytic picture in WGSL): each saver would become shader code, and the
+  savers would share nothing.
+- Signed-distance capsules, one instance per segment: the round ends of the pieces of a
+  translucent polyline overlap and add up at each join.
 
-Tubes, Light tunnel and Crystals are 3D: lit, glossy solids with depth. Vector shapes cannot do
-that, so they draw with AntiWebUI's `gpu_canvas`, a box that a wgpu pass fills on the device that
-draws the window (`savers/solid/`).
+## The solid savers draw in 3D
+
+Tubes, Light tunnel and Crystals are 3D: lit, glossy solids with depth (`savers/solid/`).
 
 - **A solid saver is a `Scene`**: the same `step(dt)` as a `Saver`, and `draw(frame)` that fills a
   `Frame`: a camera, a background that is also the fog, and instances of a few built-in meshes
@@ -53,12 +74,15 @@ draws the window (`savers/solid/`).
   shader lights in linear light (two lights, a Blinn-Phong highlight, a rim, an emissive part) and
   fades into the fog with distance.
 - **The CPU only moves the scene**: a step builds a few hundred instances and writes them with
-  one `write_buffer`. Vertices, lighting and pixels are GPU work. A frame is drawn only when a step
-  changed the props (`Shot`, compared by its serial number).
-- **4× MSAA, except on a software renderer** (lavapipe, llvmpipe): there each sample is CPU work.
-- **Nothing outlives the saver**: the painter (pipeline, buffers, the multisampled and depth
-  targets) belongs to the canvas node, which goes with the layer or the Control Panel page. The
-  device is the window's own; no other device or surface is made.
+  one `write_buffer`. Vertices, lighting and pixels are GPU work.
+
+## Both painters
+
+- **A frame is drawn only when a step changed the props** (`Shot`, compared by its serial
+  number: comparing the pictures would cost as much as drawing them).
+- **Nothing outlives the saver**: a painter (pipeline, buffers, the multisampled targets) belongs
+  to the canvas node, which goes with the layer or the Control Panel page. The device is the
+  window's own; no other device or surface is made.
 - **The preview is the same canvas** in the small monitor: it draws as many pixels as the box
   has, so it costs less than the full screen.
 

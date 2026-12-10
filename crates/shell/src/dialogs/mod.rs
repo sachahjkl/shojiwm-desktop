@@ -31,6 +31,7 @@ static RUN_ON: OnceLock<SharedSignal<String>> = OnceLock::new();
 static SHUTDOWN_ON: OnceLock<SharedSignal<String>> = OnceLock::new();
 static ADMIN_MENU_ON: OnceLock<SharedSignal<String>> = OnceLock::new();
 static SAVER_PREVIEW: OnceLock<SharedSignal<bool>> = OnceLock::new();
+static SAVER_SHOWN: OnceLock<SharedSignal<bool>> = OnceLock::new();
 /// "Close all tabs?": the screen it shows on ("" closed) and the windows of the group.
 static CLOSE_GROUP: OnceLock<SharedSignal<(String, close_group::Place, Vec<String>)>> =
     OnceLock::new();
@@ -48,6 +49,17 @@ fn slot(cell: &'static OnceLock<SharedSignal<String>>) -> &'static SharedSignal<
 /// The screen saver shows now, for the Control Panel's Preview; not kept.
 fn saver_preview() -> &'static SharedSignal<bool> {
     SAVER_PREVIEW.get_or_init(|| shared_signal(false))
+}
+
+/// The screen saver's layers are asked for now, on every screen.
+fn saver_shown() -> &'static SharedSignal<bool> {
+    SAVER_SHOWN.get_or_init(|| shared_signal(false))
+}
+
+/// Whether the screen saver or the lock screen covers the desktop now. What moves on the desktop
+/// stops while it does: nobody sees it (`src/md/features/desktop-gadgets.md`).
+pub fn desktop_covered() -> bool {
+    saver_shown().get() || !matches!(lock_state(), LockState::Unlocked | LockState::Refused)
 }
 
 /// `name`, or the main screen when it is "".
@@ -180,6 +192,17 @@ fn overlay_layer() -> LayerOptions {
 pub fn install() {
     install_ipc();
     let idle_now = follow_idle();
+    let saver_wanted = memo(move || {
+        let chosen = settings().with(|s| s.screensaver != "none");
+        let unlocked = matches!(lock_state(), LockState::Unlocked | LockState::Refused);
+        chosen && (idle_now.get() || saver_preview().get()) && unlocked
+    });
+    effect(move || {
+        let shown = saver_wanted.get();
+        if saver_shown().with_untracked(|s| *s != shown) {
+            saver_shown().set(shown);
+        }
+    });
     for_each_output(move |output| {
         let name = output.name.clone();
 
@@ -237,11 +260,7 @@ pub fn install() {
 
         layer_while(
             &output,
-            move || {
-                let chosen = settings().with(|s| s.screensaver != "none");
-                let unlocked = matches!(lock_state(), LockState::Unlocked | LockState::Refused);
-                chosen && (idle_now.get() || saver_preview().get()) && unlocked
-            },
+            move || saver_wanted.get(),
             overlay_layer,
             screen_saver::view,
         );

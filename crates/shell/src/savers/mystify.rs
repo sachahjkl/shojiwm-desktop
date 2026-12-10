@@ -1,7 +1,7 @@
 //! Mystify: two four-sided shapes whose corners bounce off the edges, each leaving a trail of
 //! fading copies in slowly changing colours.
 
-use super::{BezPath, Canvas, Capacity, Paint, Random, Saver, hsla, unit};
+use super::{Ends, Random, Saver, Sketch, hsla, unit};
 
 /// How many copies a shape's trail keeps, itself included.
 const TRAIL: usize = 7;
@@ -66,13 +66,6 @@ impl Mystify {
 }
 
 impl Saver for Mystify {
-    fn capacity(&self) -> Capacity {
-        Capacity {
-            shapes: SHAPES * TRAIL,
-            labels: 0,
-        }
-    }
-
     fn step(&mut self, dt: f32) {
         for (shape, trail) in self.shapes.iter_mut().zip(self.trails.iter_mut()) {
             for p in shape.iter_mut() {
@@ -93,22 +86,19 @@ impl Saver for Mystify {
         self.hue = (self.hue + HUE_SPEED * dt) % 1.0;
     }
 
-    fn draw(&self, canvas: &mut Canvas) {
+    fn draw(&self, sketch: &mut Sketch) {
         for (index, trail) in self.trails.iter().enumerate() {
             let hue = self.hue + index as f32 * HUE_APART;
             let length = trail.len().max(1) as f32;
             // The oldest first, so that the newest is on top.
             for (copy, corners) in trail.iter().enumerate().rev() {
-                let mut path = BezPath::new();
-                path.move_to((corners[0].0 as f64, corners[0].1 as f64));
-                for &(x, y) in &corners[1..] {
-                    path.line_to((x as f64, y as f64));
-                }
-                path.close_path();
                 let alpha = 1.0 - copy as f32 / length;
-                canvas.path(
-                    path,
-                    Paint::stroke(hsla(hue, SATURATION, LIGHTNESS, alpha), LINE_WIDTH),
+                sketch.stroke(
+                    corners,
+                    LINE_WIDTH,
+                    hsla(hue, SATURATION, LIGHTNESS, alpha),
+                    Ends::Round,
+                    true,
                 );
             }
         }

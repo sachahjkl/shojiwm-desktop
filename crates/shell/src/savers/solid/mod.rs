@@ -6,6 +6,7 @@ pub mod math;
 mod mesh;
 mod painter;
 
+use super::gpu::Shot;
 use super::{Options, steps};
 use anti_webui::gpu::gpu_canvas;
 use anti_webui::prelude::*;
@@ -170,27 +171,10 @@ pub fn hue(hue: f32, saturation: f32, lightness: f32) -> [f32; 3] {
     [c.r, c.g, c.b]
 }
 
-/// One step's frame, told apart from the last by its number alone: comparing frames would cost
-/// as much as drawing them.
-#[derive(Clone)]
-pub struct Shot {
-    serial: u64,
-    frame: Rc<Frame>,
-}
-
-impl PartialEq for Shot {
-    fn eq(&self, other: &Self) -> bool {
-        self.serial == other.serial
-    }
-}
-
-fn shoot(scene: &dyn Scene, serial: u64) -> Shot {
+fn shoot(scene: &dyn Scene, serial: u64) -> Shot<Frame> {
     let mut frame = Frame::new(scene.background());
     scene.draw(&mut frame);
-    Shot {
-        serial,
-        frame: Rc::new(frame),
-    }
+    Shot::new(serial, frame)
 }
 
 /// The scene running in a box `width` by `height`, drawn on the GPU.

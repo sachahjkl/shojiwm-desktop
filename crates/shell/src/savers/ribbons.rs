@@ -2,16 +2,13 @@
 //! turns by a slowly changing amount; the band twists as it goes, so it narrows and shows its
 //! other, darker side, and it fades towards its tail.
 
-use super::{BezPath, Canvas, Capacity, Paint, Random, STEP, Saver, hsla, unit};
-use anti_webui::prelude::*;
+use super::{Random, STEP, Saver, Sketch, hsla, unit};
 use std::collections::VecDeque;
 use std::f32::consts::{PI, TAU};
 
 const RIBBONS: usize = 3;
 /// How long a band is, in seconds of its head's path.
 const LENGTH_SECONDS: f32 = 3.2;
-/// How many places of the path make one filled piece: the band fades piece by piece.
-const PIECE: usize = 12;
 /// The width of a band and the speed of its head, on a screen 1000 pixels high.
 const WIDTH: f32 = 70.0;
 const SPEED: f32 = 230.0;
@@ -99,27 +96,12 @@ impl Ribbons {
     }
 }
 
-/// A place of a band as drawn: its middle, both its edges, and its colour there.
-struct Edge {
-    middle: (f32, f32),
-    left: (f64, f64),
-    right: (f64, f64),
-    colour: Color,
-}
-
 /// The smallest turn from `from` to `to`, in radians, from -π to π.
 fn turn_between(from: f32, to: f32) -> f32 {
     (to - from + PI).rem_euclid(TAU) - PI
 }
 
 impl Saver for Ribbons {
-    fn capacity(&self) -> Capacity {
-        Capacity {
-            shapes: RIBBONS * Self::length().div_ceil(PIECE),
-            labels: 0,
-        }
-    }
-
     fn step(&mut self, dt: f32) {
         self.time += dt;
         let (w, h, t) = (self.width, self.height, self.time);
@@ -149,52 +131,22 @@ impl Saver for Ribbons {
         }
     }
 
-    fn draw(&self, canvas: &mut Canvas) {
+    fn draw(&self, sketch: &mut Sketch) {
         let length = Self::length() as f32;
         for r in &self.ribbons {
-            // The edges of the band at each place: the width is what shows of it as it twists.
-            let edges: Vec<Edge> = r
-                .path
-                .iter()
-                .enumerate()
-                .map(|(i, p)| {
-                    let facing = p.twist.cos();
-                    let half = self.band * 0.5 * (0.15 + 0.85 * facing.abs());
-                    let (nx, ny) = (-p.heading.sin() * half, p.heading.cos() * half);
-                    let age = i as f32 / length;
-                    let fade = (1.0 - age).max(0.0).powf(1.3);
-                    Edge {
-                        middle: (p.x, p.y),
-                        left: ((p.x + nx) as f64, (p.y + ny) as f64),
-                        right: ((p.x - nx) as f64, (p.y - ny) as f64),
-                        // The back of the band is darker.
-                        colour: hsla(r.hue + age * 0.15, 0.85, 0.47 + 0.15 * facing, ALPHA * fade),
-                    }
-                })
-                .collect();
-            // The tail first, so that the head is on top where the band crosses itself.
-            let pieces: Vec<usize> = (0..edges.len().saturating_sub(1)).step_by(PIECE).collect();
-            for &start in pieces.iter().rev() {
-                // One more place than the piece: the pieces meet without a gap.
-                let end = (start + PIECE).min(edges.len() - 1);
-                let mut path = BezPath::new();
-                path.move_to(edges[start].left);
-                for e in &edges[start + 1..=end] {
-                    path.line_to(e.left);
-                }
-                for e in edges[start..=end].iter().rev() {
-                    path.line_to(e.right);
-                }
-                path.close_path();
-                // Along the piece, from the colour where it starts to the colour where it
-                // ends: the band fades smoothly, with no step between pieces.
-                let (a, b) = (&edges[start], &edges[end]);
-                let gradient = Gradient::linear(a.middle.0, a.middle.1, b.middle.0, b.middle.1)
-                    .units(GradientUnits::UserSpace)
-                    .stop(0.0, a.colour)
-                    .stop(1.0, b.colour);
-                canvas.path(path, Paint::fill(gradient));
-            }
+            // The edges of the band at each place, the tail first, so that the head is on top
+            // where the band crosses itself. The width is what shows of it as it twists.
+            let band = r.path.iter().enumerate().rev().flat_map(|(i, p)| {
+                let facing = p.twist.cos();
+                let half = self.band * 0.5 * (0.15 + 0.85 * facing.abs());
+                let (nx, ny) = (-p.heading.sin() * half, p.heading.cos() * half);
+                let age = i as f32 / length;
+                let fade = (1.0 - age).max(0.0).powf(1.3);
+                // The back of the band is darker.
+                let colour = hsla(r.hue + age * 0.15, 0.85, 0.47 + 0.15 * facing, ALPHA * fade);
+                [(p.x + nx, p.y + ny, colour), (p.x - nx, p.y - ny, colour)]
+            });
+            sketch.grid(2, band);
         }
     }
 }

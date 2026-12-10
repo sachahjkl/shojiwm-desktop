@@ -2,7 +2,8 @@
 //! frame's instances written once per step and drawn with one instanced draw per mesh.
 
 use super::mesh::{self, FLOATS};
-use super::{INSTANCE_FLOATS, Mesh, Shot, math};
+use super::{Frame, INSTANCE_FLOATS, Mesh, math};
+use crate::savers::gpu::{self, Grown, Shot, bytes};
 use anti_webui::gpu::{GpuFrame, GpuInit, GpuPaint, wgpu};
 use std::ops::Range;
 use wgpu::util::DeviceExt;
@@ -25,8 +26,7 @@ pub struct Painter {
     pipeline: wgpu::RenderPipeline,
     vertices: wgpu::Buffer,
     ranges: Vec<Range<u32>>,
-    /// Grown, never shrunk, while the saver runs; `None` until a frame has an instance.
-    instances: Option<(wgpu::Buffer, u64)>,
+    instances: Grown,
     globals: wgpu::Buffer,
     bind: wgpu::BindGroup,
     format: wgpu::TextureFormat,
@@ -39,17 +39,12 @@ pub struct Painter {
 }
 
 impl GpuPaint for Painter {
-    type Props = Shot;
+    type Props = Shot<Frame>;
 
     fn new(gpu: &GpuInit<'_>) -> Self {
         let device = gpu.device;
         let format = gpu.srgb_format.unwrap_or(gpu.format);
-        // On a software renderer every sample is CPU time: the edges stay rough there.
-        let samples = if device.adapter_info().device_type == wgpu::DeviceType::Cpu {
-            1
-        } else {
-            4
-        };
+        let samples = gpu::samples(device);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("solid saver"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -142,7 +137,11 @@ impl GpuPaint for Painter {
             pipeline,
             vertices,
             ranges: meshes.ranges,
-            instances: None,
+            instances: Grown::new(
+                "solid saver instances",
+                wgpu::BufferUsages::VERTEX,
+                64 * INSTANCE_BYTES,
+            ),
             globals,
             bind,
             format,
@@ -153,8 +152,8 @@ impl GpuPaint for Painter {
         }
     }
 
-    fn render(&mut self, shot: &Shot, frame: &mut GpuFrame<'_>) {
-        let f = &*shot.frame;
+    fn render(&mut self, shot: &Shot<Frame>, frame: &mut GpuFrame<'_>) {
+        let f = &*shot.picture;
         self.prepare_targets(frame.device, frame.size);
 
         let c = f.camera;
@@ -185,27 +184,9 @@ impl GpuPaint for Painter {
             self.gathered.extend_from_slice(list);
             runs.push((mesh, at, (list.len() / INSTANCE_FLOATS) as u32));
         }
-        let needed = (self.gathered.len() * 4) as u64;
-        if needed > 0
-            && self
-                .instances
-                .as_ref()
-                .is_none_or(|(_, size)| *size < needed)
-        {
-            let size = needed.next_power_of_two().max(64 * INSTANCE_BYTES);
-            let buffer = frame.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("solid saver instances"),
-                size,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            self.instances = Some((buffer, size));
-        }
-        if let Some((buffer, _)) = &self.instances
-            && needed > 0
-        {
-            frame.queue.write_buffer(buffer, 0, &bytes(&self.gathered));
-        }
+        let instances = self
+            .instances
+            .write(frame.device, frame.queue, &bytes(&self.gathered));
 
         // Cleared as `GpuInit::format` stores it: as light through the sRGB view, as colour
         // without one.
@@ -251,7 +232,7 @@ impl GpuPaint for Painter {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-        let Some((buffer, _)) = &self.instances else {
+        let Some(buffer) = instances else {
             return;
         };
         pass.set_pipeline(&self.pipeline);
@@ -279,24 +260,7 @@ impl Painter {
         if self.targets.as_ref().is_some_and(|t| t.size == size) {
             return;
         }
-        let texture = |format, label| {
-            device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d {
-                        width: size.0.max(1),
-                        height: size.1.max(1),
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: self.samples,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                    view_formats: &[],
-                })
-                .create_view(&Default::default())
-        };
+        let texture = |format, label| gpu::target(device, size, self.samples, format, label);
         self.targets = Some(Targets {
             size,
             colour: (self.samples > 1).then(|| texture(self.format, "solid saver colour")),
@@ -305,14 +269,10 @@ impl Painter {
     }
 }
 
-fn bytes(v: &[f32]) -> Vec<u8> {
-    v.iter().flat_map(|f| f.to_ne_bytes()).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::super::{KINDS, Make, Options};
-    use super::super::{Frame, shoot};
+    use super::super::shoot;
     use super::*;
     use anti_webui::wgpu::Gpu;
 
@@ -320,7 +280,7 @@ mod tests {
     const H: u32 = 216;
 
     /// Draws `shot` into a box W by H and reads it back, as RGBA in sRGB.
-    fn draw(gpu: &Gpu, painter: &mut Painter, shot: &Shot, srgb: bool) -> Vec<u8> {
+    fn draw(gpu: &Gpu, painter: &mut Painter, shot: &Shot<Frame>, srgb: bool) -> Vec<u8> {
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {
@@ -420,7 +380,7 @@ mod tests {
                 scene.step(dt);
             }
             let shot = shoot(&*scene, 1);
-            assert!(shot.frame.len() > 0);
+            assert!(shot.picture.len() > 0);
             let mut pictures = Vec::new();
             for srgb in [true, false] {
                 let init = GpuInit {

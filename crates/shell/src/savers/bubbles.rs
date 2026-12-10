@@ -1,9 +1,8 @@
 //! Bubbles: soap bubbles that drift over the dimmed screen, wobble, and bounce off the edges and
 //! off each other. Each is a clear disc with a thin rim of shifting colour and two glints.
 
-use super::{Affine, BezPath, Canvas, Capacity, Paint, Random, Saver, hsla, unit, unit_circle};
+use super::{Affine, Random, Saver, Sketch, hsla, unit};
 use anti_webui::prelude::*;
-use std::rc::Rc;
 
 /// What shows of the screen under the bubbles: a dimmed screen.
 const BACKDROP: Color = Color::new(0.0, 0.0, 0.0, 0.45);
@@ -14,8 +13,11 @@ const SPEED: (f32, f32) = (35.0, 95.0);
 /// How much a bubble squashes as it wobbles, and how fast, in turns a second.
 const WOBBLE: f32 = 0.035;
 const WOBBLE_SPEED: (f32, f32) = (0.4, 0.9);
-/// The shapes of one bubble: the disc and two glints.
-const SHAPES_PER_BUBBLE: usize = 3;
+/// A glint: white in the middle, nothing at its edge.
+const GLINT: [(f32, Color); 2] = [
+    (0.0, Color::new(1.0, 1.0, 1.0, 0.85)),
+    (1.0, Color::new(1.0, 1.0, 1.0, 0.0)),
+];
 
 struct Bubble {
     x: f32,
@@ -26,27 +28,25 @@ struct Bubble {
     /// In turns.
     phase: f32,
     wobble_speed: f32,
-    body: Paint,
+    body: [(f32, Color); 5],
 }
 
 pub struct Bubbles {
     width: f32,
     height: f32,
     bubbles: Vec<Bubble>,
-    circle: Rc<BezPath>,
-    glint: Paint,
 }
 
-/// The film: almost clear in the middle, a thin rim whose colour turns along the edge.
-fn film(hue: f32) -> Paint {
-    Paint::fill(
-        Gradient::radial(0.5, 0.5, 0.5)
-            .stop(0.0, hsla(hue, 0.6, 0.7, 0.03))
-            .stop(0.7, hsla(hue + 0.08, 0.7, 0.65, 0.07))
-            .stop(0.88, hsla(hue + 0.2, 0.85, 0.65, 0.22))
-            .stop(0.96, hsla(hue + 0.35, 0.95, 0.75, 0.55))
-            .stop(1.0, hsla(hue + 0.5, 1.0, 0.85, 0.75)),
-    )
+/// The film, ring by ring from the middle: almost clear there, a thin rim whose colour turns
+/// along the edge.
+fn film(hue: f32) -> [(f32, Color); 5] {
+    [
+        (0.0, hsla(hue, 0.6, 0.7, 0.03)),
+        (0.7, hsla(hue + 0.08, 0.7, 0.65, 0.07)),
+        (0.88, hsla(hue + 0.2, 0.85, 0.65, 0.22)),
+        (0.96, hsla(hue + 0.35, 0.95, 0.75, 0.55)),
+        (1.0, hsla(hue + 0.5, 1.0, 0.85, 0.75)),
+    ]
 }
 
 impl Bubbles {
@@ -87,12 +87,6 @@ impl Bubbles {
             width,
             height,
             bubbles,
-            circle: Rc::new(unit_circle()),
-            glint: Paint::fill(
-                Gradient::radial(0.5, 0.5, 0.5)
-                    .stop(0.0, Color::new(1.0, 1.0, 1.0, 0.85))
-                    .stop(1.0, Color::new(1.0, 1.0, 1.0, 0.0)),
-            ),
         }
     }
 
@@ -132,13 +126,6 @@ impl Bubbles {
 }
 
 impl Saver for Bubbles {
-    fn capacity(&self) -> Capacity {
-        Capacity {
-            shapes: self.bubbles.len() * SHAPES_PER_BUBBLE,
-            labels: 0,
-        }
-    }
-
     fn backdrop(&self) -> Color {
         BACKDROP
     }
@@ -161,25 +148,24 @@ impl Saver for Bubbles {
         self.collide();
     }
 
-    fn draw(&self, canvas: &mut Canvas) {
+    fn draw(&self, sketch: &mut Sketch) {
         for b in &self.bubbles {
             let squash = WOBBLE * (b.phase * std::f32::consts::TAU).sin();
             let (rx, ry) = ((b.r * (1.0 + squash)) as f64, (b.r * (1.0 - squash)) as f64);
             let (x, y) = (b.x as f64, b.y as f64);
-            canvas.shape(
-                &self.circle,
+            sketch.rings(
                 Affine::translation(x, y).then_apply(&Affine::scaling(rx, ry)),
-                b.body.clone(),
+                &b.body,
             );
             // The window's reflection, up and to the left, tilted along the curve.
             let glint = Affine::translation(x - rx * 0.42, y - ry * 0.45)
                 .then_apply(&Affine::rotation(-40.0))
                 .then_apply(&Affine::scaling(rx * 0.3, ry * 0.16));
-            canvas.shape(&self.circle, glint, self.glint.clone());
+            sketch.rings(glint, &GLINT);
             let small = Affine::translation(x + rx * 0.5, y + ry * 0.55)
                 .then_apply(&Affine::rotation(-40.0))
                 .then_apply(&Affine::scaling(rx * 0.12, ry * 0.07));
-            canvas.shape(&self.circle, small, self.glint.clone());
+            sketch.rings(small, &GLINT);
         }
     }
 }

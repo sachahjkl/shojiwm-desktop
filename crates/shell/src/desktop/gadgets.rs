@@ -15,12 +15,18 @@ use anti_webui::shell::prelude::*;
 use std::cell::Cell;
 use std::f64::consts::PI;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How often the CPU Meter reads the processor and the memory.
 const STATS_EVERY: Duration = Duration::from_millis(1500);
-/// OutCubic, the easing of the QML gadgets.
-const OUT_CUBIC: (f32, f32, f32, f32) = (0.33, 1.0, 0.68, 1.0);
+/// A CPU reading this soon after the reading handle is made can be the average since boot.
+const FRESH: Duration = Duration::from_secs(1);
+/// How long a dial takes to go to a new reading, in milliseconds before the animation speed.
+const DIAL_MS: f32 = 400.0;
+/// The time between two steps of a dial's move: a dial gains nothing from the display's rate.
+const DIAL_STEP: Duration = Duration::from_micros(33_333);
+/// A dial goes to a change smaller than this at once: its arc moves by less than two pixels.
+const DIAL_SMALL: f32 = 0.02;
 
 /// The gadget toolbar's buttons.
 const TOOL_SIZE: f32 = 20.0;
@@ -208,36 +214,68 @@ const DIAL_LABEL: Color = rgb(0xb8cbdc);
 const DIAL_DETAIL: Color = rgb(0x8fa6ba);
 const GIB: f64 = 1_073_741_824.0;
 
+/// What the CPU Meter shows: how busy the processor is, and the memory used of all of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Reading {
+    cpu: f32,
+    used: u64,
+    total: u64,
+}
+
+/// The readings, taken every `STATS_EVERY` while the desktop is not covered. While it is, no
+/// reading handle is alive, so the reading thread sleeps, and the last reading stays.
+fn readings() -> Signal<Reading> {
+    let reading = signal(Reading::default());
+    let covered = memo(crate::dialogs::desktop_covered);
+    effect(move || {
+        if covered.get() {
+            return;
+        }
+        // Dropped with the effect below when the desktop is covered again.
+        let stats = system_every(STATS_EVERY);
+        let made = Instant::now();
+        effect(move || {
+            let (cpu, memory) = (stats.cpu() as f32, stats.memory());
+            let last = reading.get_untracked();
+            // The thread forgot its last reading while no handle wanted one: its first CPU
+            // reading can then be the average since boot, not the load now.
+            let trusted = made.elapsed() >= FRESH || last.total == 0;
+            reading.set_if_changed(Reading {
+                cpu: if trusted { cpu } else { last.cpu },
+                used: memory.used,
+                total: memory.total,
+            });
+        });
+    });
+    reading
+}
+
 /// Two dials on a plate of dark glass: the processor on the left and the memory on the right,
-/// each with its percentage. It reads only while it shows.
+/// each with its percentage. It reads only while it shows and the desktop is not covered.
 fn cpu_meter() -> Div {
-    let stats = system_every(STATS_EVERY);
-    let cpu = {
-        let stats = stats.clone();
-        move || stats.cpu() as f32
-    };
-    let memory = {
-        let stats = stats.clone();
-        move || {
-            let m = stats.memory();
-            if m.total > 0 {
-                m.used as f32 / m.total as f32
+    let reading = readings();
+    let cpu = move || reading.with(|r| r.cpu);
+    let memory = move || {
+        reading.with(|r| {
+            if r.total > 0 {
+                r.used as f32 / r.total as f32
             } else {
                 0.0
             }
-        }
+        })
     };
     let detail = move || {
-        let m = stats.memory();
-        if m.total > 0 {
-            format!(
-                "{:.1} / {} GB",
-                m.used as f64 / GIB,
-                (m.total as f64 / GIB).round() as u64
-            )
-        } else {
-            String::new()
-        }
+        reading.with(|r| {
+            if r.total > 0 {
+                format!(
+                    "{:.1} / {} GB",
+                    r.used as f64 / GIB,
+                    (r.total as f64 / GIB).round() as u64
+                )
+            } else {
+                String::new()
+            }
+        })
     };
     div()
         .relative()
@@ -315,15 +353,7 @@ fn dial(
     let cy = (size / 2.0 + 2.0) as f64;
     let r = (size / 2.0 - 6.0) as f64;
     let target = value.clone();
-    let shown = follow(
-        move || target().clamp(0.0, 1.0),
-        Transition::ms(untrack(|| motion(400.0))).cubic_bezier(
-            OUT_CUBIC.0,
-            OUT_CUBIC.1,
-            OUT_CUBIC.2,
-            OUT_CUBIC.3,
-        ),
-    );
+    let shown = paced(move || target().clamp(0.0, 1.0));
     let track = arc(cx, cy, r, 135.0, 270.0);
     let band = Gradient::linear((cx - r) as f32, 0.0, (cx + r) as f32, 0.0)
         .units(GradientUnits::UserSpace)
@@ -402,6 +432,76 @@ fn dial(
         )
 }
 
+/// A value that goes to what `target` returns whenever that changes, in `DIAL_MS` with OutCubic
+/// (as the QML gadgets), in steps of `DIAL_STEP` each taken in a frame. A small change, or any
+/// change while the desktop is covered or the animations are off, goes there at once.
+fn paced(target: impl Fn() -> f32 + 'static) -> Signal<f32> {
+    let shown = signal(untrack(&target));
+    // Each move has its number: a newer move ends the older one at its next step.
+    let moves = Rc::new(Cell::new(0u64));
+    effect(move || {
+        let to = target();
+        let from = shown.get_untracked();
+        let number = moves.get() + 1;
+        moves.set(number);
+        let duration = untrack(|| motion(DIAL_MS));
+        let covered = untrack(crate::dialogs::desktop_covered);
+        if (to - from).abs() < DIAL_SMALL || duration == 0 || covered {
+            shown.set_if_changed(to);
+            return;
+        }
+        let tween = Tween {
+            shown,
+            from,
+            to,
+            start: Instant::now(),
+            duration: Duration::from_millis(duration),
+            number,
+            moves: moves.clone(),
+        };
+        tween.next();
+    });
+    shown
+}
+
+/// One move of a [`paced`] value.
+struct Tween {
+    shown: Signal<f32>,
+    from: f32,
+    to: f32,
+    start: Instant,
+    duration: Duration,
+    number: u64,
+    moves: Rc<Cell<u64>>,
+}
+
+impl Tween {
+    /// Sleeps one step, then takes it in the next frame, and again until the end.
+    fn next(self) {
+        set_timeout(DIAL_STEP, move || {
+            if !self.shown.is_alive() || self.moves.get() != self.number {
+                return;
+            }
+            request_frame(move |now| {
+                if !self.shown.is_alive() || self.moves.get() != self.number {
+                    return;
+                }
+                let t = now.saturating_duration_since(self.start).as_secs_f32()
+                    / self.duration.as_secs_f32();
+                // Covered mid-way: nobody sees the rest of the move.
+                if t >= 1.0 || untrack(crate::dialogs::desktop_covered) {
+                    self.shown.set_if_changed(self.to);
+                    return;
+                }
+                let eased = 1.0 - (1.0 - t).powi(3);
+                self.shown
+                    .set_if_changed(self.from + (self.to - self.from) * eased);
+                self.next();
+            });
+        });
+    }
+}
+
 // ----- the Clock -------------------------------------------------------------------------------
 
 const CLOCK_SIZE: f32 = 140.0;
@@ -473,7 +573,17 @@ fn clock() -> Div {
             .stroke(color)
             .stroke_width(width)
         };
-    let now = || local_time(Every::Second);
+    // The time, read once a second while the desktop is not covered; while it is, the last time
+    // read stays and the hands are not drawn again.
+    let covered = memo(crate::dialogs::desktop_covered);
+    let last = Rc::new(Cell::new(untrack(|| local_time(Every::Second))));
+    let time = memo(move || {
+        if !covered.get() {
+            last.set(local_time(Every::Second));
+        }
+        last.get()
+    });
+    let now = move || time.get();
     let seconds = move || now().second as f64;
     let minutes = move || now().minute as f64 + seconds() / 60.0;
     let hours = move || (now().hour % 12) as f64 + minutes() / 60.0;

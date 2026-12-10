@@ -1,8 +1,8 @@
 //! Starfield: flying through stars. Each star comes from far away towards the viewer, brighter
-//! and wider as it nears, as a short streak along its way that grows with the speed. The stars of
-//! one brightness are one path, so the whole sky is eight shapes.
+//! and wider as it nears, as a short streak along its way that grows with the speed. The stars
+//! fall in eight groups of brightness and width.
 
-use super::{BezPath, Canvas, Capacity, Paint, Random, Saver, unit};
+use super::{Random, Saver, Sketch, unit};
 use anti_webui::prelude::*;
 
 /// How many groups of brightness.
@@ -77,13 +77,6 @@ impl Starfield {
 }
 
 impl Saver for Starfield {
-    fn capacity(&self) -> Capacity {
-        Capacity {
-            shapes: GROUPS,
-            labels: 0,
-        }
-    }
-
     fn step(&mut self, dt: f32) {
         let aspect = self.width / self.height.max(1.0);
         for i in 0..self.stars.len() {
@@ -102,32 +95,20 @@ impl Saver for Starfield {
         }
     }
 
-    fn draw(&self, canvas: &mut Canvas) {
-        let mut paths: [BezPath; GROUPS] = std::array::from_fn(|_| BezPath::new());
+    fn draw(&self, sketch: &mut Sketch) {
         for s in &self.stars {
             let near = 1.0 - s.z;
             let group = ((near * GROUPS as f32) as usize).min(GROUPS - 1);
             let head = self.project(s.x, s.y, s.z);
             let tail = self.project(s.x, s.y, (s.z + self.speed * STREAK).min(1.2));
-            let path = &mut paths[group];
-            path.move_to((tail.0 as f64, tail.1 as f64));
-            // A star that barely moves is a dot: the round ends of a line a hair long.
-            let (dx, dy) = (head.0 - tail.0, head.1 - tail.1);
-            if dx.hypot(dy) < 0.1 {
-                path.line_to((tail.0 as f64 + 0.1, tail.1 as f64));
-            } else {
-                path.line_to((head.0 as f64, head.1 as f64));
-            }
-        }
-        for (group, path) in paths.into_iter().enumerate() {
-            let near = (group + 1) as f32 / GROUPS as f32;
-            let alpha = FAINTEST + (1.0 - FAINTEST) * near;
-            canvas.path(
-                path,
-                Paint::stroke(
-                    Color::new(STAR.0, STAR.1, STAR.2, alpha),
-                    self.widths[group],
-                ),
+            let shown = (group + 1) as f32 / GROUPS as f32;
+            let alpha = FAINTEST + (1.0 - FAINTEST) * shown;
+            // A star that barely moves is a dot: the round ends of a line of no length.
+            sketch.line(
+                tail,
+                head,
+                self.widths[group],
+                Color::new(STAR.0, STAR.1, STAR.2, alpha),
             );
         }
     }

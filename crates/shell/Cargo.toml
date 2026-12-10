@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 libc = "0.2"
-anti-webui = { git = "https://github.com/sachahjkl/AntiWebUI.git", rev = "2df757af2179bf56117500663291d60fe7133bd8", features = [
+anti-webui = { git = "https://github.com/sachahjkl/AntiWebUI.git", rev = "9fdd75f9b8d6253caa54529cee407363a6786f5d", features = [
   "wayland-shell",
   "shell-network",
   "shell-battery",

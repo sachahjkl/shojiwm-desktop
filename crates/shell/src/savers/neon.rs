@@ -2,9 +2,9 @@
 //! with a rounded corner, never crossing. When the screen is full enough they fade out together
 //! and start again.
 
-use super::{Affine, BezPath, Canvas, Capacity, Paint, Random, Saver, hsla};
+use super::{BezPath, Ends, Random, Saver, Sketch, hsla};
 use anti_webui::prelude::*;
-use std::rc::Rc;
+use std::f32::consts::TAU;
 
 /// The cells along the smaller side of the screen.
 const CELLS: f32 = 18.0;
@@ -24,8 +24,10 @@ const HOLD: f32 = 2.0;
 const FADE: f32 = 2.5;
 /// The radius of a corner, in cells.
 const CORNER: f64 = 0.45;
-/// The shapes of one line: its glow, its tube, its hot middle and the ring where it starts.
-const SHAPES_PER_LINE: usize = 4;
+/// How far the flattened corners stray from their curves, in logical pixels.
+const FLAT: f64 = 0.2;
+/// The points of the ring where a line starts.
+const RING_POINTS: usize = 24;
 /// The colours of the tubes.
 const HUES: [f32; 7] = [0.5, 0.83, 0.3, 0.12, 0.6, 0.95, 0.72];
 
@@ -40,9 +42,10 @@ struct Line {
     growing: bool,
     longest: usize,
     hue: f32,
-    shape: Rc<BezPath>,
+    /// Its middle line, as straight pieces.
+    shape: Vec<(f32, f32)>,
     /// The ring where it starts.
-    ring: Rc<BezPath>,
+    ring: Vec<(f32, f32)>,
 }
 
 pub struct Neon {
@@ -132,20 +135,23 @@ impl Neon {
             self.take(next);
             let hue = HUES[self.lines.len() % HUES.len()] + self.random.range(-0.02, 0.02);
             let longest = self.random.range(LONGEST.0, LONGEST.1) as usize;
-            let ring = {
-                use svg::kurbo::Shape as _;
-                let r = (self.cell * 0.2) as f64;
-                svg::kurbo::Circle::new(self.centre(start), r).to_path(0.1)
-            };
+            let (cx, cy) = self.centre(start);
+            let r = self.cell * 0.2;
+            let ring = (0..RING_POINTS)
+                .map(|k| {
+                    let (s, c) = (k as f32 / RING_POINTS as f32 * TAU).sin_cos();
+                    (cx as f32 + c * r, cy as f32 + s * r)
+                })
+                .collect();
             self.lines.push(Line {
-                ring: Rc::new(ring),
+                ring,
                 cells: vec![start, next],
                 direction,
                 progress: 0.0,
                 growing: true,
                 longest,
                 hue,
-                shape: Rc::new(BezPath::new()),
+                shape: Vec::new(),
             });
             return true;
         }
@@ -160,8 +166,8 @@ impl Neon {
     }
 
     /// The line's tube so far: straight runs, a rounded corner at each turn, and the growing end
-    /// part of the way to its last cell.
-    fn outline(&self, line: &Line) -> BezPath {
+    /// part of the way to its last cell; flattened.
+    fn outline(&self, line: &Line) -> Vec<(f32, f32)> {
         let n = line.cells.len();
         let mut points: Vec<(f64, f64)> = Vec::with_capacity(n);
         for (i, &cell) in line.cells.iter().enumerate().take(n - 1) {
@@ -202,7 +208,13 @@ impl Neon {
             );
         }
         path.line_to(points[last]);
-        path
+        let mut flat = Vec::new();
+        svg::kurbo::flatten(&path, FLAT, |element| {
+            if let svg::kurbo::PathEl::MoveTo(p) | svg::kurbo::PathEl::LineTo(p) = element {
+                flat.push((p.x as f32, p.y as f32));
+            }
+        });
+        flat
     }
 
     fn restart(&mut self) {
@@ -213,13 +225,6 @@ impl Neon {
 }
 
 impl Saver for Neon {
-    fn capacity(&self) -> Capacity {
-        Capacity {
-            shapes: MOST * SHAPES_PER_LINE,
-            labels: 0,
-        }
-    }
-
     fn step(&mut self, dt: f32) {
         if let Some(since) = &mut self.full_since {
             *since += dt;
@@ -256,7 +261,7 @@ impl Saver for Neon {
                     }
                 }
             }
-            let shape = Rc::new(self.outline(&self.lines[i]));
+            let shape = self.outline(&self.lines[i]);
             self.lines[i].shape = shape;
         }
         let growing = self.lines.iter().filter(|l| l.growing).count();
@@ -275,31 +280,25 @@ impl Saver for Neon {
         }
     }
 
-    fn draw(&self, canvas: &mut Canvas) {
+    fn draw(&self, sketch: &mut Sketch) {
         if let Some(since) = self.full_since {
-            canvas.opacity(1.0 - ((since - HOLD) / FADE).clamp(0.0, 1.0));
+            sketch.set_opacity(1.0 - ((since - HOLD) / FADE).clamp(0.0, 1.0));
         }
         let cell = self.cell;
         for line in &self.lines {
-            canvas.shape(
-                &line.shape,
-                Affine::IDENTITY,
-                Paint::stroke(hsla(line.hue, 1.0, 0.55, 0.16), cell * 0.5),
-            );
-            canvas.shape(
-                &line.shape,
-                Affine::IDENTITY,
-                Paint::stroke(hsla(line.hue, 1.0, 0.6, 0.9), cell * 0.14),
-            );
-            canvas.shape(
-                &line.shape,
-                Affine::IDENTITY,
-                Paint::stroke(hsla(line.hue, 0.6, 0.9, 0.9), (cell * 0.04).max(0.8)),
-            );
-            canvas.shape(
+            for (colour, width) in [
+                (hsla(line.hue, 1.0, 0.55, 0.16), cell * 0.5),
+                (hsla(line.hue, 1.0, 0.6, 0.9), cell * 0.14),
+                (hsla(line.hue, 0.6, 0.9, 0.9), (cell * 0.04).max(0.8)),
+            ] {
+                sketch.stroke(&line.shape, width, colour, Ends::Round, false);
+            }
+            sketch.stroke(
                 &line.ring,
-                Affine::IDENTITY,
-                Paint::stroke(hsla(line.hue, 1.0, 0.7, 0.9), cell * 0.08),
+                cell * 0.08,
+                hsla(line.hue, 1.0, 0.7, 0.9),
+                Ends::Round,
+                true,
             );
         }
     }

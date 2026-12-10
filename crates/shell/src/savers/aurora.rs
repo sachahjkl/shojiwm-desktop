@@ -1,14 +1,14 @@
 //! Aurora: curtains of light over a starry night and dark hills. Each curtain has a bright lower
 //! edge that waves slowly and a glow that fades upwards; its height breathes along its length.
 
-use super::{Affine, BezPath, Canvas, Capacity, Paint, Random, Saver, hsla};
+use super::{Ends, Random, Saver, Sketch, hsla};
 use anti_webui::prelude::*;
 use std::f32::consts::TAU;
-use std::rc::Rc;
 
 /// The night, from the top of the sky to the horizon.
 const SKY: [Color; 3] = [rgb(0x02040b), rgb(0x071328), rgb(0x10263a)];
 const HILLS: Color = rgb(0x01030a);
+const STAR: Color = Color::new(0.9, 0.95, 1.0, 0.7);
 /// One star for this many square pixels of sky, within these bounds.
 const AREA_PER_STAR: f32 = 9000.0;
 const STARS: (usize, usize) = (25, 220);
@@ -23,8 +23,6 @@ const CURTAINS: [(f32, f32, f32); 4] = [
 const STEP: f32 = 1.0 / 20.0;
 /// How many points along a curtain's edge.
 const POINTS: usize = 64;
-/// The shapes of one curtain: its glow, its bright lower part and its rays.
-const SHAPES_PER_CURTAIN: usize = 3;
 /// How wide a ray is, as a part of the space between two points of the edge.
 const RAY_WIDTH: f32 = 0.3;
 /// How many rays between two points of the edge.
@@ -52,15 +50,14 @@ pub struct Aurora {
     height: f32,
     time: f32,
     curtains: Vec<Curtain>,
-    sky: Rc<BezPath>,
-    sky_paint: Paint,
-    stars: Rc<BezPath>,
-    hills: Rc<BezPath>,
+    /// Where each star is, and its radius.
+    stars: Vec<(f32, f32, f32)>,
+    /// The top edge of the hills.
+    hills: Vec<(f32, f32)>,
 }
 
 impl Aurora {
     pub fn new(width: f32, height: f32) -> Self {
-        use svg::kurbo::Shape as _;
         let mut random = Random::new();
         let curtains = CURTAINS
             .iter()
@@ -88,38 +85,28 @@ impl Aurora {
                 half: random.range(0.4, 0.65),
             })
             .collect();
-        let sky =
-            Rc::new(svg::kurbo::Rect::new(0.0, 0.0, width as f64, height as f64).to_path(0.1));
-        let sky_paint = Paint::fill(
-            Gradient::linear(0.0, 0.0, 0.0, 1.0)
-                .stop(0.0, SKY[0])
-                .stop(0.6, SKY[1])
-                .stop(1.0, SKY[2]),
-        );
         let count = ((width * height * 0.7 / AREA_PER_STAR) as usize).clamp(STARS.0, STARS.1);
-        let mut stars = BezPath::new();
-        let dot = (width.min(height) / 900.0).clamp(0.5, 1.4) as f64;
-        for _ in 0..count {
-            let x = random.next() * width;
-            // Fewer near the horizon, where the glow is.
-            let y = random.next().powf(1.6) * height * 0.75;
-            let r = dot * random.range(0.5, 1.0) as f64;
-            stars.extend(svg::kurbo::Circle::new((x as f64, y as f64), r).path_elements(0.1));
-        }
+        let dot = (width.min(height) / 900.0).clamp(0.5, 1.4);
+        let stars = (0..count)
+            .map(|_| {
+                let x = random.next() * width;
+                // Fewer near the horizon, where the glow is.
+                let y = random.next().powf(1.6) * height * 0.75;
+                (x, y, dot * random.range(0.5, 1.0))
+            })
+            .collect();
         Self {
             width,
             height,
             time: 0.0,
             curtains,
-            sky,
-            sky_paint,
-            stars: Rc::new(stars),
-            hills: Rc::new(hills(width, height, &mut random)),
+            stars,
+            hills: hills(width, height, &mut random),
         }
     }
 
     /// The lower edge of a curtain and its height at each point, left to right.
-    fn edge(&self, c: &Curtain) -> Vec<(f64, f64, f64)> {
+    fn edge(&self, c: &Curtain) -> Vec<(f32, f32, f32)> {
         let (w, h, t) = (self.width, self.height, self.time);
         let middle = c.middle + 0.12 * (t * 0.01 * TAU + c.drift).sin();
         (0..=POINTS)
@@ -141,14 +128,14 @@ impl Aurora {
                 let breath =
                     0.6 + 0.4 * ((u * c.breath.0 + t * c.breath.1) * TAU + c.breath.2).sin();
                 let tall = c.height * h * envelope * breath;
-                (x as f64, y as f64, tall as f64)
+                (x, y, tall)
             })
             .collect()
     }
 }
 
-/// Low dark hills along the bottom: a few slow waves.
-fn hills(width: f32, height: f32, random: &mut Random) -> BezPath {
+/// Low dark hills along the bottom: a few slow waves, as the points of their top edge.
+fn hills(width: f32, height: f32, random: &mut Random) -> Vec<(f32, f32)> {
     let waves: [(f32, f32, f32); 3] = std::array::from_fn(|i| {
         (
             random.range(0.015, 0.03) / (1.0 + i as f32),
@@ -156,43 +143,72 @@ fn hills(width: f32, height: f32, random: &mut Random) -> BezPath {
             random.next() * TAU,
         )
     });
-    let mut path = BezPath::new();
-    path.move_to((0.0, height as f64));
-    for i in 0..=POINTS {
-        let u = i as f32 / POINTS as f32;
-        let rise: f32 = waves
-            .iter()
-            .map(|&(size, length, phase)| size * (u * length * TAU + phase).sin())
-            .sum();
-        path.line_to(((u * width) as f64, ((0.9 + rise) * height) as f64));
-    }
-    path.line_to((width as f64, height as f64));
-    path.close_path();
-    path
+    (0..=POINTS)
+        .map(|i| {
+            let u = i as f32 / POINTS as f32;
+            let rise: f32 = waves
+                .iter()
+                .map(|&(size, length, phase)| size * (u * length * TAU + phase).sin())
+                .sum();
+            (u * width, (0.9 + rise) * height)
+        })
+        .collect()
 }
 
-/// A smooth shape through the points: lines from the middle of each pair, curving at each point.
-fn smooth(path: &mut BezPath, points: &[(f64, f64)], start: bool) {
-    let mid = |a: (f64, f64), b: (f64, f64)| ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
-    if start {
-        path.move_to(points[0]);
-    } else {
-        path.line_to(points[0]);
+/// A smooth line through the points: the quadratic curves from the middle of each pair to the
+/// next, each at its middle and its end. What each point carries is moved along with it.
+fn smooth(points: &[(f32, f32, f32)]) -> Vec<(f32, f32, f32)> {
+    let mix = |a: (f32, f32, f32), b: (f32, f32, f32), t: f32| {
+        (
+            a.0 + (b.0 - a.0) * t,
+            a.1 + (b.1 - a.1) * t,
+            a.2 + (b.2 - a.2) * t,
+        )
+    };
+    let n = points.len();
+    if n < 3 {
+        return points.to_vec();
     }
-    for pair in points.windows(2).skip(1) {
-        path.quad_to(pair[0], mid(pair[0], pair[1]));
+    let mut out = Vec::with_capacity(2 * n);
+    out.push(points[0]);
+    let mut from = points[0];
+    for i in 1..n - 1 {
+        let control = points[i];
+        let to = mix(points[i], points[i + 1], 0.5);
+        // A quadratic curve at its middle.
+        let half = mix(mix(from, control, 0.5), mix(control, to, 0.5), 0.5);
+        out.extend([half, to]);
+        from = to;
     }
-    path.line_to(points[points.len() - 1]);
+    out.push(points[n - 1]);
+    out
 }
+
+/// The colour of a gradient of `stops` (place from 0 to 1, colour) at `t`.
+fn gradient(stops: &[(f32, Color)], t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    let after = stops
+        .iter()
+        .position(|s| s.0 >= t)
+        .unwrap_or(stops.len() - 1);
+    if after == 0 {
+        return stops[0].1;
+    }
+    let ((t0, a), (t1, b)) = (stops[after - 1], stops[after]);
+    let f = if t1 > t0 { (t - t0) / (t1 - t0) } else { 1.0 };
+    Color::new(
+        a.r + (b.r - a.r) * f,
+        a.g + (b.g - a.g) * f,
+        a.b + (b.b - a.b) * f,
+        a.a + (b.a - a.a) * f,
+    )
+}
+
+/// The rows of a curtain, from its foot (0) to its top (1): close together near the foot, where
+/// its gradient changes fast.
+const ROWS: [f32; 7] = [0.0, 0.06, 0.15, 0.3, 0.5, 0.75, 1.0];
 
 impl Saver for Aurora {
-    fn capacity(&self) -> Capacity {
-        Capacity {
-            shapes: 3 + CURTAINS.len() * SHAPES_PER_CURTAIN,
-            labels: 0,
-        }
-    }
-
     fn step_time(&self) -> f32 {
         STEP
     }
@@ -201,71 +217,100 @@ impl Saver for Aurora {
         self.time += dt;
     }
 
-    fn draw(&self, canvas: &mut Canvas) {
-        canvas.shape(&self.sky, Affine::IDENTITY, self.sky_paint.clone());
-        canvas.shape(
-            &self.stars,
-            Affine::IDENTITY,
-            Paint::fill(Color::new(0.9, 0.95, 1.0, 0.7)),
+    fn draw(&self, sketch: &mut Sketch) {
+        let (w, h) = (self.width, self.height);
+        // The sky: a row at each stop of its gradient.
+        let sky = [(0.0, SKY[0]), (0.6, SKY[1]), (1.0, SKY[2])];
+        sketch.grid(
+            sky.len(),
+            [0.0, w]
+                .into_iter()
+                .flat_map(|x| sky.map(|(t, c)| (x, t * h, c))),
         );
+        for &(x, y, r) in &self.stars {
+            sketch.dot((x, y), r, STAR);
+        }
         for c in &self.curtains {
-            let edge = self.edge(c);
-            let bottom: Vec<(f64, f64)> = edge.iter().map(|&(x, y, _)| (x, y)).collect();
+            let edge = smooth(&self.edge(c));
             // The glow, faint and tall, and the curtain's bright foot, a third as tall.
             for (share, strength) in [(1.0, 0.55), (0.32, 1.0)] {
-                let top: Vec<(f64, f64)> = edge
-                    .iter()
-                    .rev()
-                    .map(|&(x, y, tall)| (x, y - tall * share))
-                    .collect();
-                let mut path = BezPath::new();
-                smooth(&mut path, &bottom, true);
-                smooth(&mut path, &top, false);
-                path.close_path();
                 let alpha = c.strength * strength;
-                canvas.path(
-                    path,
-                    Paint::fill(
-                        Gradient::linear(0.0, 1.0, 0.0, 0.0)
-                            .stop(0.0, hsla(c.hue, 0.9, 0.62, alpha * 0.8))
-                            .stop(0.12, hsla(c.hue, 0.85, 0.55, alpha * 0.55))
-                            .stop(0.6, hsla(c.hue + 0.04, 0.8, 0.5, alpha * 0.15))
-                            .stop(1.0, hsla(c.hue + 0.08, 0.8, 0.5, 0.0)),
-                    ),
+                let stops = [
+                    (0.0, hsla(c.hue, 0.9, 0.62, alpha * 0.8)),
+                    (0.12, hsla(c.hue, 0.85, 0.55, alpha * 0.55)),
+                    (0.6, hsla(c.hue + 0.04, 0.8, 0.5, alpha * 0.15)),
+                    (1.0, hsla(c.hue + 0.08, 0.8, 0.5, 0.0)),
+                ];
+                // The gradient runs up the curtain's bounding box, from its lowest point to its
+                // highest, as one gradient over the whole shape.
+                let low = edge.iter().map(|p| p.1).fold(f32::MIN, f32::max);
+                let high = edge
+                    .iter()
+                    .map(|p| p.1 - p.2 * share)
+                    .fold(f32::MAX, f32::min);
+                let span = (low - high).max(1e-3);
+                sketch.grid(
+                    ROWS.len(),
+                    edge.iter().flat_map(|&(x, y, tall)| {
+                        ROWS.map(|f| {
+                            let at = y - tall * share * f;
+                            (x, at, gradient(&stops, (low - at) / span))
+                        })
+                    }),
                 );
             }
-            // The rays: thin streaks up from the edge, each its own slowly changing height,
-            // which give the curtain its folds.
-            let mut rays = BezPath::new();
-            for pair in edge.windows(2) {
-                let ((x0, y0, t0), (x1, y1, t1)) = (pair[0], pair[1]);
-                for k in 0..RAYS_PER_POINT {
-                    let f = k as f64 / RAYS_PER_POINT as f64;
-                    let (x, y, tall) = (x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, t0 + (t1 - t0) * f);
-                    // Heights that change smoothly along the curtain, as its folds do.
-                    let u = (x / self.width as f64) as f32;
-                    let t = self.time;
-                    let reach =
-                        0.5 + 0.3 * (u * 23.0 + t * 0.21).sin() + 0.2 * (u * 61.0 - t * 0.13).sin();
-                    rays.move_to((x, y));
-                    rays.line_to((x, y - tall * reach as f64));
-                }
-            }
-            let spacing = self.width * 1.3 / (POINTS * RAYS_PER_POINT) as f32;
-            canvas.path(
-                rays,
-                Paint {
-                    cap: LineCap::Butt,
-                    ..Paint::stroke(
-                        Gradient::linear(0.0, 1.0, 0.0, 0.0)
-                            .stop(0.0, hsla(c.hue, 0.9, 0.72, c.strength * 0.22))
-                            .stop(0.5, hsla(c.hue + 0.04, 0.85, 0.6, c.strength * 0.07))
-                            .stop(1.0, hsla(c.hue + 0.08, 0.8, 0.5, 0.0)),
-                        spacing * RAY_WIDTH,
-                    )
-                },
-            );
+            self.rays(sketch, c);
         }
-        canvas.shape(&self.hills, Affine::IDENTITY, Paint::fill(HILLS));
+        sketch.grid(
+            2,
+            self.hills
+                .iter()
+                .flat_map(|&(x, y)| [(x, y, HILLS), (x, h, HILLS)]),
+        );
+    }
+}
+
+impl Aurora {
+    /// The rays: thin streaks up from the edge, each its own slowly changing height, which give
+    /// the curtain its folds. Their gradient runs up the bounding box of all of them.
+    fn rays(&self, sketch: &mut Sketch, c: &Curtain) {
+        let edge = self.edge(c);
+        let t = self.time;
+        let mut rays = Vec::with_capacity(edge.len() * RAYS_PER_POINT);
+        for pair in edge.windows(2) {
+            let ((x0, y0, t0), (x1, y1, t1)) = (pair[0], pair[1]);
+            for k in 0..RAYS_PER_POINT {
+                let f = k as f32 / RAYS_PER_POINT as f32;
+                let (x, y, tall) = (x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, t0 + (t1 - t0) * f);
+                // Heights that change smoothly along the curtain, as its folds do.
+                let u = x / self.width;
+                let reach =
+                    0.5 + 0.3 * (u * 23.0 + t * 0.21).sin() + 0.2 * (u * 61.0 - t * 0.13).sin();
+                rays.push((x, y, y - tall * reach));
+            }
+        }
+        let low = rays.iter().map(|r| r.1).fold(f32::MIN, f32::max);
+        let high = rays.iter().map(|r| r.2).fold(f32::MAX, f32::min);
+        let span = (low - high).max(1e-3);
+        let stops = [
+            (0.0, hsla(c.hue, 0.9, 0.72, c.strength * 0.22)),
+            (0.5, hsla(c.hue + 0.04, 0.85, 0.6, c.strength * 0.07)),
+            (1.0, hsla(c.hue + 0.08, 0.8, 0.5, 0.0)),
+        ];
+        let width = self.width * 1.3 / (POINTS * RAYS_PER_POINT) as f32 * RAY_WIDTH;
+        let at = |y: f32| gradient(&stops, (low - y) / span);
+        for (x, foot, top) in rays {
+            if foot - top < 0.5 {
+                continue;
+            }
+            // A point where the gradient bends, if the ray passes it.
+            let bend = low - span * 0.5;
+            let mut points = vec![(x, foot, at(foot))];
+            if bend < foot && bend > top {
+                points.push((x, bend, at(bend)));
+            }
+            points.push((x, top, at(top)));
+            sketch.stroke_shaded(&points, width, Ends::Butt, false);
+        }
     }
 }
