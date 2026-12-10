@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://desktop.froment.software/sitemap.xml
