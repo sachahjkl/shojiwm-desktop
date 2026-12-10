@@ -11,7 +11,7 @@ mod bluetooth;
 mod calendar;
 mod locale;
 
-pub(crate) use locale::short_time;
+pub(crate) use locale::{long_date, short_time};
 mod network;
 mod notifications;
 

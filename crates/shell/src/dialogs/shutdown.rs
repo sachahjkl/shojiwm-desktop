@@ -153,7 +153,7 @@ pub fn view() -> Div {
             Some((BAND_LINE_DARK, BAND_LINE_LIGHT)),
             buttons(state, accept),
         ));
-    let frame = dialog_frame("Shut Down Windows", WIDTH, page).on_pointer_down(move |e| {
+    let frame = dialog_frame("Shut down the computer", WIDTH, page).on_pointer_down(move |e| {
         e.stop_propagation();
         state.list_open.set(false);
     });

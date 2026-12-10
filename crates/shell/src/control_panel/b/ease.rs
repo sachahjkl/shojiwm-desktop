@@ -36,7 +36,7 @@ pub fn page() -> Div {
         .child(sub_heading("Animation speed"))
         .child(note(
             "How fast windows open, close, minimise and snap, and how fast the menus fade. 1x \
-             is the speed of Windows 7.",
+             is the normal speed.",
         ))
         .child(speed_row())
 }

@@ -175,8 +175,8 @@ fn overlay_layer() -> LayerOptions {
 }
 
 /// Opens the dialogs' layers on every screen as they are asked for, follows the idle time for the
-/// screen saver, and answers the IPC targets `run`, `shutdown` and `adminmenu`. Call once, from
-/// the root.
+/// screen saver, and answers the IPC targets `run`, `shutdown`, `adminmenu` and `screensaver`.
+/// Call once, from the root.
 pub fn install() {
     install_ipc();
     let idle_now = follow_idle();
@@ -322,5 +322,12 @@ fn install_ipc() {
             _ => return Err(format!("no function {function}")),
         }
         Ok(String::new())
+    });
+    ipc::handle("screensaver", |function, _| match function {
+        "preview" => {
+            preview_screen_saver();
+            Ok(String::new())
+        }
+        _ => Err(format!("no function {function}")),
     });
 }

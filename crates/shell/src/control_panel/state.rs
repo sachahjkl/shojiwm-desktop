@@ -173,7 +173,8 @@ pub const TASKS: &[Task] = &[
     Task {
         text: "Change the screen saver",
         page: "lockscreen",
-        words: "screen saver screensaver mystify idle wait preview",
+        words: "screen saver screensaver mystify aurora bubbles clock neon lines ribbons starfield \
+                blank idle wait preview",
     },
     Task {
         text: "Lock the computer after a delay",
@@ -206,9 +207,9 @@ pub const TASKS: &[Task] = &[
         words: "taskbar labels compact icons text",
     },
     Task {
-        text: "Use Aero Peek to preview the desktop",
+        text: "Preview the desktop when you point at Show desktop",
         page: "taskbar",
-        words: "aero peek preview desktop show",
+        words: "peek preview desktop show",
     },
     Task {
         text: "Show the programs used most in the Start menu",

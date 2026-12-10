@@ -9,6 +9,7 @@
 //! shojiwm-shell msg shutdown openOn DP-2
 //! shojiwm-shell msg adminmenu toggleOn DP-2
 //! shojiwm-shell msg lock lock
+//! shojiwm-shell msg screensaver preview
 //! shojiwm-shell msg taskbar activate 3
 //! shojiwm-shell msg appearance setDark true
 //! ```

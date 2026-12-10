@@ -273,7 +273,7 @@ pub fn appearance_page() -> Div {
         .child(wide_note(
             "This is the system's own setting: programs that follow it (GTK, libadwaita, Qt, \
              Firefox, Chromium) change with it, and so do the menus of this desktop. The \
-             taskbar and the window frames stay dark glass, as on Windows 7.",
+             taskbar and the window frames stay dark glass.",
         ))
         .child(
             flow(18.0)
@@ -298,8 +298,8 @@ pub fn appearance_page() -> Div {
         ))
         .child(sub_heading("Theme"))
         .child(wide_note(
-            "How the window frames and this desktop's own surfaces are drawn. Aero: Windows \
-             7's glass. Kernel: a deep blue-black desk, frames with a steel-blue caption plate \
+            "How the window frames and this desktop's own surfaces are drawn. Aero: pale \
+             glass that blurs what is behind it. Kernel: a deep blue-black desk, frames with a steel-blue caption plate \
              and a dark outline.",
         ))
         .child(
@@ -559,7 +559,7 @@ pub fn background_page() -> Div {
             picture_chooser(
                 || settings().with(|s| s.wallpaper.clone()),
                 built_in_wallpaper,
-                "Windows 7 style (built in)",
+                "Built-in picture",
                 false,
                 |path| change(|s| s.wallpaper = path),
             )
@@ -676,8 +676,63 @@ fn slideshow_settings() -> Div {
 
 // ----- lock screen -----------------------------------------------------------------------------
 
-const SAVERS: &[&str] = &["none", "mystify"];
-const SAVER_LABELS: &[&str] = &["(None)", "Mystify"];
+/// A small monitor that runs the chosen screen saver, with its options; it starts again when
+/// either changes. With no saver, it shows a plain desktop.
+fn saver_monitor() -> Div {
+    let chosen =
+        memo(|| settings().with(|s| (s.screensaver.clone(), crate::savers::Options::of(s))));
+    let (width, height) = MONITOR_SCREEN;
+    let screen = div()
+        .relative()
+        .w(width)
+        .h(height)
+        .overflow_clip()
+        .fill(|| vertical_gradient(&[(0.0, MONITOR_DESKTOP[0]), (1.0, MONITOR_DESKTOP[1])]))
+        .child(dyn_view(move || {
+            let (id, _) = chosen.get();
+            if id == "none" {
+                div()
+            } else {
+                crate::savers::view(&id, width, height)
+            }
+        }));
+    let bezel = div()
+        .p(MONITOR_BEZEL)
+        .border(1.0)
+        .border_color(MONITOR_FRAME[1])
+        .rounded(6.0)
+        .fill(|| vertical_gradient(&[(0.0, MONITOR_FRAME[0]), (1.0, MONITOR_FRAME[1])]))
+        .child(screen);
+    let neck = div()
+        .w(36.0)
+        .h(10.0)
+        .fill(|| vertical_gradient(&[(0.0, MONITOR_FRAME[1]), (1.0, MONITOR_FRAME[0])]));
+    let foot = div()
+        .w(96.0)
+        .h(6.0)
+        .rounded(3.0)
+        .fill(|| vertical_gradient(&[(0.0, MONITOR_FRAME[0]), (1.0, MONITOR_FRAME[1])]));
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .access(|a| a.role(Role::Image).label("Screen saver preview"))
+        .child(bezel)
+        .child(neck)
+        .child(foot)
+}
+
+/// Bubbles' choices of how many, and Starfield's speeds (1 to 4).
+const BUBBLE_COUNTS: &[i64] = &[6, 12, 24, 36];
+const BUBBLE_COUNT_LABELS: &[&str] = &["6", "12", "24", "36"];
+const STAR_SPEEDS: &[i64] = &[1, 2, 3, 4];
+const STAR_SPEED_LABELS: &[&str] = &["Slow", "Medium", "Fast", "Warp"];
+/// The preview's screen, in logical pixels, and the frame around it.
+const MONITOR_SCREEN: (f32, f32) = (216.0, 135.0);
+const MONITOR_BEZEL: f32 = 8.0;
+const MONITOR_FRAME: [Color; 2] = [rgb(0x3a434d), rgb(0x16191d)];
+/// What the preview's screen shows under a saver that lets the desktop through.
+const MONITOR_DESKTOP: [Color; 2] = [rgb(0x2f6fa8), rgb(0x0e2f52)];
 const SAVER_MINUTES: &[i64] = &[1, 2, 5, 10, 15, 30];
 const SAVER_MINUTE_LABELS: &[&str] = &[
     "1 minute",
@@ -734,7 +789,7 @@ pub fn lock_page() -> Div {
                         })
                     },
                     built_in_wallpaper,
-                    "Windows 7 style (built in)",
+                    "Built-in picture",
                     false,
                     // "" means "the desktop's": keep a real choice instead.
                     |path| {
@@ -751,15 +806,19 @@ pub fn lock_page() -> Div {
             },
         ))
         .child(sub_heading("Screen saver"))
+        .child(saver_monitor())
         .child(
             row(12.0)
                 .child(
                     cp_combo(
-                        labels(SAVER_LABELS),
+                        crate::savers::KINDS
+                            .iter()
+                            .map(|k| k.label.to_owned())
+                            .collect(),
                         choice(
-                            SAVERS
+                            crate::savers::KINDS
                                 .iter()
-                                .map(|s| (*s).to_owned())
+                                .map(|k| k.id.to_owned())
                                 .collect::<Vec<String>>(),
                             |s| s.screensaver.clone(),
                             |s, v| s.screensaver = v,
@@ -784,6 +843,38 @@ pub fn lock_page() -> Div {
                     || cp_button("Preview", crate::dialogs::preview_screen_saver),
                 )),
         )
+        .child(show(
+            || settings().with(|s| s.screensaver == "bubbles"),
+            || {
+                row(12.0).child(note("Number of bubbles:")).child(
+                    cp_combo(
+                        labels(BUBBLE_COUNT_LABELS),
+                        choice(
+                            BUBBLE_COUNTS.to_vec(),
+                            |s| s.screensaver_bubbles,
+                            |s, v| s.screensaver_bubbles = v,
+                        ),
+                    )
+                    .w(80.0),
+                )
+            },
+        ))
+        .child(show(
+            || settings().with(|s| s.screensaver == "starfield"),
+            || {
+                row(12.0).child(note("Speed:")).child(
+                    cp_combo(
+                        labels(STAR_SPEED_LABELS),
+                        choice(
+                            STAR_SPEEDS.to_vec(),
+                            |s| s.screensaver_star_speed,
+                            |s, v| s.screensaver_star_speed = v,
+                        ),
+                    )
+                    .w(120.0),
+                )
+            },
+        ))
         .child(wide_note(
             "It runs while the computer is left alone, before the lock; the mouse or a key \
              ends it.",
@@ -940,7 +1031,7 @@ pub fn taskbar_page() -> Div {
             ),
         )
         .child(check(
-            "Use Aero Peek to preview the desktop",
+            "Preview the desktop when you point at Show desktop",
             |s| s.peek,
             |s, v| s.peek = v,
         ))
@@ -994,7 +1085,7 @@ pub fn taskbar_page() -> Div {
         .child(
             row(10.0)
                 .child(note(
-                    "Programs started last in the launcher (Windows+Shift+D):",
+                    "Programs started last in the launcher (Super+Shift+D):",
                 ))
                 .child(
                     cp_combo(

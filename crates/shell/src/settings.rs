@@ -79,9 +79,13 @@ pub struct Settings {
     pub glass_color_strength: f64,
     /// "fill", "fit", "stretch", "tile" or "center".
     pub wallpaper_position: String,
-    /// "none" or "mystify".
+    /// "none" or the id of one of `savers::KINDS`.
     pub screensaver: String,
     pub screensaver_minutes: i64,
+    /// How many bubbles the Bubbles screen saver shows.
+    pub screensaver_bubbles: i64,
+    /// The Starfield screen saver's speed, 1 (slow) to 4 (warp).
+    pub screensaver_star_speed: i64,
     pub taskbar_auto_hide: bool,
     /// The side of the screen the bar stands on: "bottom" or "top".
     pub taskbar_side: String,
@@ -161,6 +165,8 @@ impl Default for Settings {
             wallpaper_position: "fill".into(),
             screensaver: "none".into(),
             screensaver_minutes: 5,
+            screensaver_bubbles: 12,
+            screensaver_star_speed: 2,
             taskbar_auto_hide: false,
             taskbar_side: "bottom".into(),
             start_menu_large_icons: false,
@@ -228,6 +234,8 @@ const KEYS: &[&str] = &[
     "wallpaperPosition",
     "screensaver",
     "screensaverMinutes",
+    "screensaverBubbles",
+    "screensaverStarSpeed",
     "taskbarAutoHide",
     "taskbarSide",
     "startMenuLargeIcons",
@@ -335,6 +343,8 @@ impl Settings {
         set!(wallpaper_position, st("wallpaperPosition"));
         set!(screensaver, st("screensaver"));
         set!(screensaver_minutes, i("screensaverMinutes"));
+        set!(screensaver_bubbles, i("screensaverBubbles"));
+        set!(screensaver_star_speed, i("screensaverStarSpeed"));
         set!(taskbar_auto_hide, b("taskbarAutoHide"));
         set!(taskbar_side, st("taskbarSide"));
         set!(start_menu_large_icons, b("startMenuLargeIcons"));
@@ -404,6 +414,8 @@ impl Settings {
             "wallpaperPosition": self.wallpaper_position,
             "screensaver": self.screensaver,
             "screensaverMinutes": self.screensaver_minutes,
+            "screensaverBubbles": self.screensaver_bubbles,
+            "screensaverStarSpeed": self.screensaver_star_speed,
             "taskbarAutoHide": self.taskbar_auto_hide,
             "taskbarSide": self.taskbar_side,
             "startMenuLargeIcons": self.start_menu_large_icons,

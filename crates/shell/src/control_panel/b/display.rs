@@ -354,8 +354,8 @@ pub fn page() -> Div {
             move || d.screens.with(Vec::is_empty),
             || {
                 note(
-                    "The compositor did not list the screens. This page needs the shell \
-                     started by the Windows 7 configuration.",
+                    "The compositor did not list the screens. This page works only in a \
+                     shojiwm-desktop session.",
                 )
             },
         ))

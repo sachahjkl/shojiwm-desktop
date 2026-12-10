@@ -646,12 +646,11 @@ fn tray_lines(item: &TrayItem, entries: &[TrayMenuItem]) -> Vec<MenuLine> {
         .collect()
 }
 
-/// A menu shortcut as DBusMenu names it ("Control+Shift+Print") in the words Windows 7 menus
-/// use ("Ctrl+Shift+Print").
+/// A menu shortcut as DBusMenu names it ("Control+Shift+Print") in the short words menus use
+/// ("Ctrl+Shift+Print"). Super keeps its name, as the rest of the desktop says it.
 fn shortcut_text(keys: &str) -> String {
     keys.split('+')
         .map(|k| match k {
-            "Super" => "Win".to_string(),
             "Control" => "Ctrl".to_string(),
             // (a letter is its keysym, lower case: menus show the key's cap)
             other if other.chars().count() == 1 => other.to_uppercase(),

@@ -58,9 +58,16 @@ A desktop in two looks (Kernel, the default, and Aero, Windows 7's) on the Shoji
 - [features/desktop-menu.md](features/desktop-menu.md): the right-click menu of the desktop,
   of an icon and of a note: one layer per screen kept mapped, inside the work area, placed and
   flipped by the shell, closed by a press outside or Escape.
+- [features/file-menu.md](features/file-menu.md): the menus of files, folders and the empty
+  desktop: each file's type read with the folder, Open with from `MimeType=` and the watched
+  `mimeapps.list`, Cut, Copy and Paste on the desktop's clipboard, shortcuts as links, Send to,
+  and the Properties and Open with windows.
 - [features/program-search.md](features/program-search.md): what the launcher and the Start
   menu's search find (names first, then the other fields of a program, every typed word needed),
   the description on each program row and the tooltip of its `.desktop` details.
+- [features/screen-savers.md](features/screen-savers.md): one module per screen saver behind a
+  small trait, an immediate canvas on a retained `svg` tree, the same code for the full screen and
+  the Control Panel's preview, and the options of each saver.
 - [features/sticky-notes.md](features/sticky-notes.md): the desktop's notes as text files in
   `~/Notes` and their layout file, the folder's watch, their screen and its fallback, a drag to another screen, when the text is written, the note's menu and colours.
 - [features/taskbar-thumbnails.md](features/taskbar-thumbnails.md): the live previews over a

@@ -23,6 +23,7 @@ mod lock;
 mod paths;
 mod power;
 mod programs;
+mod savers;
 mod settings;
 mod sound;
 mod spawn;
