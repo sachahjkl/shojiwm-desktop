@@ -6,10 +6,14 @@
 //! typed in. Its right-click menu opens in an overlay layer of its own, kept mapped over the work
 //! area: see `src/md/features/desktop-menu.md`.
 
+mod file_actions;
+mod file_types;
 mod files;
 mod gadgets;
 mod icons;
 mod notes;
+mod open_with;
+mod properties;
 pub mod wallpaper;
 
 use crate::catcher::{self, Reach};
@@ -25,6 +29,9 @@ use icons::{Desk, ICONS_MIME, IconDrag, dragged_icons, end_drag};
 /// watcher, the notes, the slide show) in roots of their own.
 pub fn open(output: Output) {
     files::install();
+    file_types::install();
+    // The clipboard is watched from now: the menu's Paste reads what it holds at once.
+    let _ = clipboard();
     notes::install();
     wallpaper::install_slideshow();
 

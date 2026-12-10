@@ -1,7 +1,8 @@
 # The desktop's menu
 
 Code: `crates/shell/src/desktop/mod.rs` (`open`, `menu_layer`, `menu_place`), the lines in
-`desktop/icons.rs` (`Desk::menu_lines`) and `desktop/notes.rs` (a note's menu).
+`desktop/icons.rs` (`Desk::menu_lines`) and `desktop/notes.rs` (a note's menu). What the lines of
+files, folders and the empty desktop are: [file-menu.md](file-menu.md).
 
 ## Purpose
 

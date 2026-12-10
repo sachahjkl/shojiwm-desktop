@@ -50,6 +50,7 @@ pub struct MenuLine {
     icon: String,
     mark: Mark,
     enabled: bool,
+    bold: bool,
     run: Option<Rc<dyn Fn()>>,
     lines: Rc<Vec<MenuLine>>,
     pin: Option<(bool, Rc<dyn Fn()>)>,
@@ -64,6 +65,7 @@ impl MenuLine {
             icon: String::new(),
             mark: Mark::None,
             enabled: true,
+            bold: false,
             run: None,
             lines: Rc::new(Vec::new()),
             pin: None,
@@ -118,6 +120,12 @@ impl MenuLine {
     /// A radio button in front of the label, chosen when `on`.
     pub fn radio(mut self, on: bool) -> Self {
         self.mark = Mark::Radio(on);
+        self
+    }
+
+    /// The label in bold: the default choice, what a double click does.
+    pub fn bold(mut self) -> Self {
+        self.bold = true;
         self
     }
 
@@ -312,6 +320,7 @@ fn line_row(state: MenuState, i: usize, line: &MenuLine, gutter: bool, choosable
         None
     };
     let words = line.label.clone();
+    let bold = line.bold;
     let label = div()
         .flex_1()
         .min_w(0.0)
@@ -329,9 +338,15 @@ fn line_row(state: MenuState, i: usize, line: &MenuLine, gutter: bool, choosable
                     .letter_spacing(t.heading_spacing)
                     .text_color(c.menu_heading)
             } else {
-                s.font_family(font())
+                let s = s
+                    .font_family(font())
                     .text_size(t.font_size)
-                    .text_color(c.text)
+                    .text_color(c.text);
+                if bold {
+                    s.font_weight(FontWeight::BOLD)
+                } else {
+                    s
+                }
             }
         })
         .child(text(move || {

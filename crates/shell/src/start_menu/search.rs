@@ -44,12 +44,10 @@ const FILE_MIN_CHARS: usize = 2;
 pub(super) enum Found {
     /// The title of a group: not a choice.
     Heading(&'static str),
-    Program(Application),
+    /// Boxed: an application is many times the size of the other rows.
+    Program(Box<Application>),
     /// A Control Panel task: what it says, and the page it opens.
-    Task {
-        text: String,
-        page: String,
-    },
+    Task { text: String, page: String },
     /// A file or a folder, by path.
     File(String),
 }
@@ -189,7 +187,7 @@ impl Search {
         let rows = memo(move || {
             let typed = typed.get();
             let mut rows = Rows::default();
-            let plain = |a: Application| (Found::Program(a), Vec::new());
+            let plain = |a: Application| (Found::Program(Box::new(a)), Vec::new());
             if typed.is_empty() {
                 let recent = crate::apps::recent_programs();
                 rows.group(
@@ -320,7 +318,7 @@ fn rank(typed: &str, index: &ProgramIndex, launches: &HashMap<String, i64>) -> R
             let app = index.programs[i].entry.clone();
             let marks = fuzzy[i].take().map(|(_, marks)| marks).unwrap_or_default();
             let detail = DetailMarks::of(&app, &words);
-            (Found::Program(app), marks, detail)
+            (Found::Program(Box::new(app)), marks, detail)
         })
         .collect();
     let tasks = find_tasks(typed)

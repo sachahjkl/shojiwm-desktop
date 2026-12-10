@@ -4,17 +4,19 @@
 //! each screen's icons in columns from the top left, in sort order, as Windows 7 does.
 //!
 //! A click picks an icon, Ctrl adds to the pick, a drag on the empty desktop draws a box round
-//! several; a double click opens. Right click: the menu of the icon, or of the desktop. Keys:
-//! Delete moves the picked icons to the Recycle Bin, F2 renames, Return opens, Ctrl+A picks every
-//! icon, Escape drops the pick, Ctrl+wheel and Ctrl+plus or minus change the size of the icons.
+//! several; a double click opens. Right click: the menu of the icon, or of the desktop (see
+//! `src/md/features/file-menu.md`). Keys: Delete moves the picked icons to the Recycle Bin, F2
+//! renames, Return opens, Ctrl+A picks every icon, Ctrl+X, Ctrl+C and Ctrl+V cut, copy and paste
+//! files, Escape drops the pick, Ctrl+wheel and Ctrl+plus or minus change the size of the icons.
 //!
 //! Each icon has a place in `desktop_places`: a screen and the top left of its cell. An icon
 //! without one, or whose screen is not connected, shows on the main screen in the first free
 //! cell. Its place is kept, so it goes back when its screen comes back. The icons keep out of
 //! the bar.
 
+use super::file_types::{self, FileType};
 use super::files::{self, Item, Kind};
-use super::notes;
+use super::{file_actions, notes, open_with, properties};
 use crate::settings::{change, settings};
 use crate::theme::{bar_above, bar_below, corner, theme};
 use crate::ui::{MenuLine, font, shell_icon};
@@ -611,23 +613,34 @@ impl Desk {
             return;
         }
         if folder == desktop {
-            let me = self.me();
-            let grid = untrack(|| self.grid.get());
-            let changes = moving
+            let landing: Vec<String> = moving
                 .iter()
-                .enumerate()
-                .map(|(j, path)| {
-                    let point = grid.on_screen(
-                        x - grid.width / 2.0 + j as f32 * grid.width,
-                        y - grid.height / 3.0,
-                    );
+                .map(|path| {
                     let name = path.rsplit('/').next().unwrap_or(path);
-                    (format!("{folder}/{name}"), Some(place_value(&me, point)))
+                    format!("{folder}/{name}")
                 })
                 .collect();
-            set_places(changes);
+            self.place_new(&landing, x, y);
         }
         files::move_into(&moving, &folder, copy);
+    }
+
+    /// Icons that come to the desktop (`paths`) show at (x, y), side by side.
+    fn place_new(&self, paths: &[String], x: f32, y: f32) {
+        let me = self.me();
+        let grid = untrack(|| self.grid.get());
+        let changes = paths
+            .iter()
+            .enumerate()
+            .map(|(j, path)| {
+                let point = grid.on_screen(
+                    x - grid.width / 2.0 + j as f32 * grid.width,
+                    y - grid.height / 3.0,
+                );
+                (path.clone(), Some(place_value(&me, point)))
+            })
+            .collect();
+        set_places(changes);
     }
 
     // ----- renaming ------------------------------------------------------------------------
@@ -707,6 +720,7 @@ impl Desk {
     fn desktop_lines(&self, point: (f32, f32)) -> Vec<MenuLine> {
         let desk = *self;
         let s = settings().get_untracked();
+        let can_paste = file_actions::can_paste();
         let size = |label: &str, value: i64| {
             MenuLine::item(label, move || change(|s| s.desktop_icon_size = value))
                 .radio(s.desktop_icon_size == value)
@@ -758,6 +772,10 @@ impl Desk {
                 ],
             ),
             MenuLine::item("Refresh", files::refresh),
+            MenuLine::separator(),
+            MenuLine::item("Paste", move || desk.paste(Some(point), false)).enabled(can_paste),
+            MenuLine::item("Paste shortcut", move || desk.paste(Some(point), true))
+                .enabled(can_paste),
             MenuLine::separator(),
             MenuLine::submenu(
                 "New",
@@ -820,23 +838,125 @@ impl Desk {
                     .enabled(untrack(files::trash_full)),
             ],
             _ => {
+                // The icon the menu was opened on is among them: a right click picks it.
                 let list = Rc::new(self.picked_items());
-                let opened = list.clone();
                 let one = list.len() == 1;
-                let location = files::parent_of(&item.path);
-                vec![
-                    MenuLine::item("Open", move || opened.iter().for_each(files::open)),
-                    MenuLine::item("Open file location", move || files::open_path(&location)),
-                    MenuLine::separator(),
-                    MenuLine::item("Delete", move || {
-                        files::trash(&list);
-                        desk.picked.set(Vec::new());
-                    }),
+                let mut lines = Vec::new();
+                let opened = list.clone();
+                lines.push(
+                    MenuLine::item("Open", move || opened.iter().for_each(files::open)).bold(),
+                );
+                if one && let Some(target) = &item.link {
+                    let location = files::parent_of(target);
+                    lines.push(MenuLine::item("Open file location", move || {
+                        files::open_path(&location)
+                    }));
+                }
+                if list.iter().all(|i| i.kind == Kind::File) {
+                    lines.push(open_with_line(list.clone()));
+                }
+                lines.push(MenuLine::separator());
+                lines.push(send_to_line(list.clone(), item.clone()));
+                lines.push(MenuLine::separator());
+                let (cut, copied) = (list.clone(), list.clone());
+                lines.push(MenuLine::item("Cut", move || {
+                    file_actions::copy(&cut, true)
+                }));
+                lines.push(MenuLine::item("Copy", move || {
+                    file_actions::copy(&copied, false)
+                }));
+                lines.push(MenuLine::separator());
+                let (linked, trashed) = (list.clone(), list.clone());
+                lines.push(MenuLine::item("Create shortcut", move || {
+                    file_actions::create_shortcuts(&linked)
+                }));
+                lines.push(MenuLine::item("Delete", move || {
+                    files::trash(&trashed);
+                    desk.picked.set(Vec::new());
+                }));
+                lines.push(
                     MenuLine::item("Rename", move || desk.start_rename(&item.key)).enabled(one),
-                ]
+                );
+                lines.push(MenuLine::separator());
+                lines.push(MenuLine::item("Properties", move || {
+                    properties::open(list.to_vec())
+                }));
+                lines
             }
         }
     }
+
+    /// Pastes the files on the clipboard on the desktop, or shortcuts to them; they show at
+    /// `point` when there is one.
+    fn paste(&self, point: Option<(f32, f32)>, shortcut: bool) {
+        let Some(folder) = files::folder() else {
+            return;
+        };
+        let desk = *self;
+        file_actions::paste(folder, shortcut, move |made| {
+            if let Some((x, y)) = point {
+                let paths: Vec<String> = made
+                    .iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect();
+                desk.place_new(&paths, x, y);
+            }
+        });
+    }
+}
+
+fn paths_of(items: &[Item]) -> Vec<std::path::PathBuf> {
+    items.iter().map(|i| i.path.clone().into()).collect()
+}
+
+/// Open with ▸: the programs that open every file, the default one first, then Choose default
+/// program….
+fn open_with_line(list: Rc<Vec<Item>>) -> MenuLine {
+    let types: Vec<&FileType> = list.iter().map(|i| &i.file_type).collect();
+    let programs = untrack(|| file_types::common_programs(&types));
+    let mut lines: Vec<MenuLine> = programs
+        .into_iter()
+        .map(|program| {
+            let files = list.clone();
+            let icon = program.icon.clone().unwrap_or_default();
+            MenuLine::item(program.name.clone(), move || {
+                file_types::open_with(&program, paths_of(&files))
+            })
+            .icon(icon)
+        })
+        .collect();
+    if !lines.is_empty() {
+        lines.push(MenuLine::separator());
+    }
+    lines.push(MenuLine::item(
+        "Choose default program\u{2026}",
+        move || open_with::open(list.to_vec(), true),
+    ));
+    MenuLine::submenu("Open with", lines)
+}
+
+/// Send to ▸: a compressed folder when `zip` is there, and Documents.
+fn send_to_line(list: Rc<Vec<Item>>, anchor: Item) -> MenuLine {
+    let icon = |name: &str| {
+        crate::paths::asset(&format!("icons/{name}"))
+            .to_string_lossy()
+            .into_owned()
+    };
+    let mut lines = Vec::new();
+    if file_types::zip_available() {
+        let zipped = list.clone();
+        lines.push(
+            MenuLine::item("Compressed (zipped) folder", move || {
+                file_actions::compress(&zipped, &anchor)
+            })
+            .icon(icon("folder.png")),
+        );
+    }
+    lines.push(
+        MenuLine::item("Documents", move || file_actions::send_to_documents(&list))
+            .icon(icon("documents.png")),
+    );
+    MenuLine::submenu("Send to", lines)
 }
 
 // ----- the view ----------------------------------------------------------------------------
@@ -992,6 +1112,9 @@ fn background(desk: Desk) -> Div {
                     });
                     desk.picked.set(all);
                 }
+                key if ctrl && key.is_char('c') => file_actions::copy(&desk.picked_items(), false),
+                key if ctrl && key.is_char('x') => file_actions::copy(&desk.picked_items(), true),
+                key if ctrl && key.is_char('v') => desk.paste(None, false),
                 key if ctrl && (key.is_char('+') || key.is_char('=')) => desk.zoom(1),
                 key if ctrl && key.is_char('-') => desk.zoom(-1),
                 _ => return,
@@ -1027,7 +1150,9 @@ fn icon_cell(desk: Desk, item: Item) -> Div {
         dyn_view(move || {
             let size = icon_size.get();
             let shown = item.clone();
-            let arrow = (item.kind == Kind::Shortcut).then(|| shortcut_arrow((size / 3.0).round()));
+            let arrow = item
+                .is_shortcut()
+                .then(|| shortcut_arrow((size / 3.0).round()));
             div()
                 .relative()
                 .flex_none()

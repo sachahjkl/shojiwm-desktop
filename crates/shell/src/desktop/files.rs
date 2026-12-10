@@ -6,6 +6,7 @@
 //!
 //! The model is one for every screen: each desktop shows the part of it that is placed on it.
 
+use super::file_types::{self, FileType};
 use crate::account::user_name;
 use crate::background::off_thread_in;
 use crate::paths::asset;
@@ -79,6 +80,10 @@ pub struct Item {
     /// A shortcut's `Name` and the icon to show for it, read from its `.desktop` file.
     pub shortcut_name: String,
     pub shortcut_icon: String,
+    /// Its MIME type, what is over it and its description (`file_types`).
+    pub file_type: FileType,
+    /// Where a symbolic link points: it is a shortcut, and wears the arrow.
+    pub link: Option<String>,
 }
 
 impl Item {
@@ -101,11 +106,18 @@ impl Item {
             modified: None,
             shortcut_name: String::new(),
             shortcut_icon: String::new(),
+            file_type: FileType::default(),
+            link: None,
         }
     }
 
     pub fn is_dir(&self) -> bool {
         self.kind == Kind::Folder
+    }
+
+    /// It wears the shortcut arrow: a `.desktop` file or a symbolic link.
+    pub fn is_shortcut(&self) -> bool {
+        self.kind == Kind::Shortcut || self.link.is_some()
     }
 
     /// What shows under the icon: a shortcut's own name, else the file's.
@@ -483,6 +495,10 @@ fn scan(folder: &Path) -> Vec<Item> {
             }
             let path = entry.path();
             let meta = std::fs::metadata(&path).ok();
+            let link = std::fs::read_link(&path)
+                .ok()
+                .map(|to| path.parent().unwrap_or(folder).join(to))
+                .map(|to| to.to_string_lossy().into_owned());
             let dir = meta.as_ref().is_some_and(|m| m.is_dir());
             let dot = name.rfind('.').filter(|&i| i > 0);
             let suffix = match dot {
@@ -503,6 +519,7 @@ fn scan(folder: &Path) -> Vec<Item> {
             } else {
                 (String::new(), String::new())
             };
+            let file_type = file_types::of_file(&path, dir);
             Some(Item {
                 key: path_text.clone(),
                 kind,
@@ -514,6 +531,8 @@ fn scan(folder: &Path) -> Vec<Item> {
                 modified: meta.as_ref().and_then(|m| m.modified().ok()),
                 shortcut_name,
                 shortcut_icon,
+                file_type,
+                link,
             })
         })
         .collect();
@@ -693,6 +712,23 @@ pub fn rename(item: &Item, name: &str, done: impl FnOnce(String) + 'static) {
             }
         },
     );
+}
+
+/// Runs `work` on a worker, in the model's root (it outlives the menu that asked), then `done`
+/// with its result, then reads the folder again.
+pub fn work<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    done: impl FnOnce(T) + 'static,
+) {
+    off_thread_in(Some(model().owner), work, move |value| {
+        done(value);
+        rescan_later();
+    });
+}
+
+/// Runs `f` under the model's root: a task made in it outlives the menu it was asked from.
+pub fn in_model<R>(f: impl FnOnce() -> R) -> R {
+    model().owner.with(f)
 }
 
 /// The first "New folder", "New folder (2)" and so on that is free.
