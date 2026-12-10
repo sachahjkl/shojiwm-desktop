@@ -6,16 +6,20 @@
 mod aurora;
 mod bubbles;
 mod clock;
+mod crystals;
 mod mystify;
 mod neon;
 mod ribbons;
+pub mod solid;
 mod starfield;
+mod tubes;
+mod tunnel;
 
 use crate::settings::{Settings, settings};
 use anti_webui::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 pub use svg::Transform as Affine;
 pub use svg::kurbo::BezPath;
 
@@ -67,8 +71,14 @@ impl Options {
     }
 }
 
-/// Makes a saver for a box of a width and a height.
-type Make = fn(f32, f32, &Options) -> Box<dyn Saver>;
+/// How a saver is made, which says how it is drawn.
+#[derive(Clone, Copy)]
+enum Make {
+    /// Flat shapes for a box of a width and a height, drawn by the toolkit.
+    Flat(fn(f32, f32, &Options) -> Box<dyn Saver>),
+    /// A 3D scene, drawn on the GPU.
+    Solid(solid::Make),
+}
 
 /// A saver as the Control Panel lists it.
 pub struct Kind {
@@ -89,7 +99,7 @@ pub const KINDS: &[Kind] = &[
     Kind {
         id: "aurora",
         label: "Aurora",
-        make: Some(|w, h, _| Box::new(aurora::Aurora::new(w, h))),
+        make: Some(Make::Flat(|w, h, _| Box::new(aurora::Aurora::new(w, h)))),
     },
     Kind {
         id: "blank",
@@ -99,32 +109,51 @@ pub const KINDS: &[Kind] = &[
     Kind {
         id: "bubbles",
         label: "Bubbles",
-        make: Some(|w, h, o| Box::new(bubbles::Bubbles::new(w, h, o.bubbles))),
+        make: Some(Make::Flat(|w, h, o| {
+            Box::new(bubbles::Bubbles::new(w, h, o.bubbles))
+        })),
     },
     Kind {
         id: "clock",
         label: "Clock",
-        make: Some(|w, h, _| Box::new(clock::Clock::new(w, h))),
+        make: Some(Make::Flat(|w, h, _| Box::new(clock::Clock::new(w, h)))),
+    },
+    Kind {
+        id: "crystals",
+        label: "Crystals",
+        make: Some(Make::Solid(|a, _| Box::new(crystals::Crystals::new(a)))),
+    },
+    Kind {
+        id: "tunnel",
+        label: "Light tunnel",
+        make: Some(Make::Solid(|_, _| Box::new(tunnel::Tunnel::new()))),
     },
     Kind {
         id: "mystify",
         label: "Mystify",
-        make: Some(|w, h, _| Box::new(mystify::Mystify::new(w, h))),
+        make: Some(Make::Flat(|w, h, _| Box::new(mystify::Mystify::new(w, h)))),
     },
     Kind {
         id: "neon",
         label: "Neon lines",
-        make: Some(|w, h, _| Box::new(neon::Neon::new(w, h))),
+        make: Some(Make::Flat(|w, h, _| Box::new(neon::Neon::new(w, h)))),
     },
     Kind {
         id: "ribbons",
         label: "Ribbons",
-        make: Some(|w, h, _| Box::new(ribbons::Ribbons::new(w, h))),
+        make: Some(Make::Flat(|w, h, _| Box::new(ribbons::Ribbons::new(w, h)))),
     },
     Kind {
         id: "starfield",
         label: "Starfield",
-        make: Some(|w, h, o| Box::new(starfield::Starfield::new(w, h, o.star_speed))),
+        make: Some(Make::Flat(|w, h, o| {
+            Box::new(starfield::Starfield::new(w, h, o.star_speed))
+        })),
+    },
+    Kind {
+        id: "tubes",
+        label: "Tubes",
+        make: Some(Make::Solid(|a, _| Box::new(tubes::Tubes::new(a)))),
     },
 ];
 
@@ -334,14 +363,11 @@ fn show(canvas: &Canvas, shapes: &[ShapeSlot], labels: &[LabelSlot], empty: &Rc<
 /// An id it does not know, "none" and "blank" show black.
 pub fn view(id: &str, width: f32, height: f32) -> Div {
     let options = untrack(|| settings().with(Options::of));
-    let made = KINDS
-        .iter()
-        .find(|k| k.id == id)
-        .and_then(|k| k.make)
-        .map(|make| make(width, height, &options));
     let base = div().w(width).h(height).overflow_clip();
-    let Some(saver) = made else {
-        return base.bg(Color::BLACK);
+    let saver = match KINDS.iter().find(|k| k.id == id).and_then(|k| k.make) {
+        None => return base.bg(Color::BLACK),
+        Some(Make::Solid(make)) => return solid::view(make, width, height, &options),
+        Some(Make::Flat(make)) => make(width, height, &options),
     };
     let capacity = saver.capacity();
     let backdrop = saver.backdrop();
@@ -378,28 +404,11 @@ pub fn view(id: &str, width: f32, height: f32) -> Div {
         }
     };
     draw();
-    // Steps counted from the clock, which goes on frame by frame while this view lives and
-    // stops with it.
-    let time = clock();
-    let steps = Cell::new(0u64);
-    effect(move || {
-        let due = (time.get() / step) as u64;
-        let mut done = steps.get();
-        if due > done + CATCH_UP {
-            done = due - CATCH_UP;
+    steps(step, move |last| {
+        saver.borrow_mut().step(step);
+        if last.is_some() {
+            draw();
         }
-        if done >= due {
-            return;
-        }
-        untrack(|| {
-            let mut s = saver.borrow_mut();
-            while done < due {
-                s.step(step);
-                done += 1;
-            }
-        });
-        steps.set(done);
-        draw();
     });
     base.bg(backdrop).child(
         svg()
@@ -409,6 +418,60 @@ pub fn view(id: &str, width: f32, height: f32) -> Div {
             .children(shapes.into_iter().map(ShapeSlot::view))
             .children(labels.into_iter().map(LabelSlot::view)),
     )
+}
+
+/// Calls `advance` once for each step of `step` seconds gone by, with the number of the step
+/// when it is the last one due: what draws goes after that one only. Runs while the calling view
+/// lives.
+fn steps(step: f32, advance: impl FnMut(Option<u64>) + 'static) {
+    pace(Rc::new(Pacer {
+        step,
+        start: Instant::now(),
+        done: Cell::new(0),
+        advance: RefCell::new(Box::new(advance)),
+        // Goes with the view's owner: the chain of timers and frames below ends with it.
+        alive: signal(()),
+    }));
+}
+
+struct Pacer {
+    step: f32,
+    start: Instant,
+    done: Cell<u64>,
+    advance: RefCell<Box<dyn FnMut(Option<u64>)>>,
+    alive: Signal<()>,
+}
+
+/// Sleeps until the next step is due, then takes it in the next frame. A frame on every refresh
+/// of the display (`clock()`) costs about as much as a frame that draws, so a saver of 30 steps
+/// wakes the UI 30 times a second, not 60 or 144. Taking the step in a frame keeps it in time
+/// with the display. While the screens are off, no frame comes and nothing runs.
+fn pace(p: Rc<Pacer>) {
+    let next = p.start + Duration::from_secs_f32(p.step * (p.done.get() + 1) as f32);
+    set_timeout(next.saturating_duration_since(Instant::now()), move || {
+        if !p.alive.is_alive() {
+            return;
+        }
+        request_frame(move |now| {
+            if !p.alive.is_alive() {
+                return;
+            }
+            let due = (now.saturating_duration_since(p.start).as_secs_f32() / p.step) as u64;
+            let mut done = p.done.get();
+            if due > done + CATCH_UP {
+                done = due - CATCH_UP;
+            }
+            untrack(|| {
+                let mut advance = p.advance.borrow_mut();
+                while done < due {
+                    done += 1;
+                    advance((done == due).then_some(done));
+                }
+            });
+            p.done.set(done);
+            pace(p);
+        });
+    });
 }
 
 /// A small random number source (xorshift), seeded from the clock.
@@ -489,7 +552,9 @@ mod tests {
             star_speed: 4,
         };
         for kind in KINDS {
-            let Some(make) = kind.make else { continue };
+            let Some(Make::Flat(make)) = kind.make else {
+                continue;
+            };
             for (w, h) in [(1920.0, 1080.0), (200.0, 125.0)] {
                 let mut saver = make(w, h, &options);
                 let capacity = saver.capacity();
