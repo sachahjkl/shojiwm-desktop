@@ -376,6 +376,17 @@ thread_local! {
     static PAGE: Cell<Option<Signal<String>>> = const { Cell::new(None) };
     static QUERY: Cell<Option<Signal<String>>> = const { Cell::new(None) };
     static WINDOW: RefCell<Option<WindowHandle>> = const { RefCell::new(None) };
+    /// The window's last size in this session, in logical pixels: it opens at it again.
+    static KEPT_SIZE: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
+}
+
+/// The window's last size in this session, if it was open before.
+pub fn kept_size() -> Option<(i32, i32)> {
+    KEPT_SIZE.with(Cell::get)
+}
+
+pub fn keep_size(size: (i32, i32)) {
+    KEPT_SIZE.with(|k| k.set(Some(size)));
 }
 
 /// A signal of the shell's life, made under a root of its own the first time it is asked for.

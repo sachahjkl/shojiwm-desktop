@@ -39,6 +39,17 @@ were put, on the screen they were put on, through a restart of the shell or of t
   the keyboard, on Escape, and with any other change of the notes (move, size, colour, order,
   removal, new note). A writing writes the file of each note whose text is not what the store
   last wrote or read (`known`), and the layout file when the layout changed.
+- **A note moves and resizes as a window does.** The band (the top strip, but its + and ×)
+  moves it. Each edge (a strip of 6 px inside it) and each corner (a square of 12 px) resizes
+  it, with the resize cursor of its direction (`NsResize`, `EwResize`, `NwseResize`,
+  `NeswResize`). A drag of the left or the top edge moves that edge; the opposite edge stays.
+  The note keeps 140 × 100 at least and stays inside its screen while it is resized
+  (`resized`). The place and the size go to the layout file at the release.
+- **The editor's box is all of the sheet under the band, inside the resize strips**
+  (`text_area`); the margin round the text is its padding, and the corner's grip lets presses
+  through. A press anywhere there places the caret or starts a selection. Before, a press in the
+  margin landed on the sheet, which took the keyboard from the editor while a drag from there
+  still selected text: what was typed next went nowhere.
 - **A drag takes a note to another screen.** While the band is dragged, the note follows the
   pointer, kept inside the box round all the screens, not inside its own. On release it goes to
   the screen that holds the most of it (if none holds any, the nearest), its place turned into

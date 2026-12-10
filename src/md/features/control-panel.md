@@ -1,0 +1,46 @@
+# The Control Panel window
+
+Code: `crates/shell/src/control_panel/` (`mod.rs` the window, `home.rs` the home page,
+`state.rs` the page and the size kept), `crates/shell/src/ui/scroll.rs` (`aero_scroll`).
+
+## Purpose
+
+Windows 7's Control Panel: a normal window that the compositor frames, moves and resizes. Its
+home page shows the categories in two columns when the window is wide enough, else in one.
+
+## Design
+
+- **The first size comes from the screen.** The window opens at 1000 × 680 logical pixels, at
+  most 90 % of the main screen's width and 85 % of its height less the taskbar, and at least its
+  minimum size. 1000 pixels show the home page in two columns: the pane of links (210), the
+  page's margins (56), the scroll bar's gutter (17) and two columns of 300 with their gap of 40.
+  The old 860 pixels gave the page 594 pixels, below the two columns' 640.
+- **The last size is kept** in memory (`state::kept_size`), for the next time the window opens
+  in the session. The compositor keeps the place (`window-manager.ts`, `lastPlace`, per program
+  and, for the shell's windows, per title).
+- **A minimum size** (640 × 420) goes to the compositor with the window (`min_size`): the frame
+  stops there.
+- **The layout decides the column count, in the pass that gives the width.** Each category is
+  a flex item with a basis of 300 pixels and a grow of 1, in a row that wraps. Two fit from
+  640 pixels, and then each takes half. No code reads a width to choose the columns.
+- **The page's scroll bar always has its gutter** (`aero_scroll_gutter`): the width of the
+  page does not change when the bar comes or goes.
+
+## Subtleties
+
+- **The flicker while resizing came from a measure fed back into the layout.** The home page
+  read its own width (`on_resized`) and set each category's width from it. A layout with the
+  new window width still had the old category widths, so the row wrapped to one column; the
+  next round set the new widths and two columns came back. The scroll bar added rounds: one
+  column overflows, the bar comes, the page narrows, the width changes again. AntiWebUI runs at
+  most four rounds of layout and reports per frame; a longer chain painted a half-done layout,
+  and the next frame another one.
+- **The gutter is for pages whose layout depends on the width.** Elsewhere (the Start menu,
+  the lists of the notification area) the bar still takes its room only while it shows: there
+  the width of a row does not change what is in it.
+
+## Refused
+
+- **Hysteresis on a measured width:** it hides the loop at the threshold, but each resize step
+  still lays out once with the old widths.
+- **A scroll bar over the content:** it would cover the right edge of each page.

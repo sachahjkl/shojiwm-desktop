@@ -11,8 +11,9 @@ use anti_webui::prelude::*;
 /// The room between the two columns of categories, and between their rows.
 const COLUMN_GAP: f32 = 40.0;
 const ROW_GAP: f32 = 26.0;
-/// The page is two columns of categories from this width, one below it.
-const TWO_COLUMNS_FROM: f32 = 640.0;
+/// The width a category asks for. Two of them and the gap fit from 640 pixels: the row then
+/// holds two columns, each half of it; below that, one.
+const CATEGORY_BASIS: f32 = 300.0;
 /// The side of a category's icon.
 const CATEGORY_ICON: f32 = 48.0;
 
@@ -93,38 +94,35 @@ fn wrapping(link: Div) -> Div {
 /// "Adjust your computer's settings": the categories in two columns, each half the page, or in
 /// one in a narrow window.
 pub fn home_page() -> Div {
-    let width = signal(0.0f32);
-    let cell = memo(move || {
-        let width = width.get();
-        let columns = if width >= TWO_COLUMNS_FROM { 2.0 } else { 1.0 };
-        ((width - COLUMN_GAP * (columns - 1.0)) / columns).max(0.0)
-    });
     div()
         .flex()
         .flex_col()
         .gap(18.0)
         .child(heading("Adjust your computer's settings"))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_start()
-                .column_gap(COLUMN_GAP)
-                .row_gap(ROW_GAP)
-                .on_resized(move |w, _| width.set(w))
-                .children(
-                    CATEGORIES
-                        .iter()
-                        .enumerate()
-                        .map(|(order, category)| category_view(category, order, cell)),
-                ),
+        .child(categories())
+}
+
+/// The categories in a row that wraps. The layout chooses the columns in the pass that gives
+/// the row its width: nothing reads a width back (see `src/md/features/control-panel.md`).
+fn categories() -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_start()
+        .column_gap(COLUMN_GAP)
+        .row_gap(ROW_GAP)
+        .children(
+            CATEGORIES
+                .iter()
+                .enumerate()
+                .map(|(order, category)| category_view(category, order)),
         )
 }
 
 /// A category: in Kernel, a bar in the category's colour (`category_colours`, by its place on
 /// the page); then its icon, its name, and its links under the name.
-fn category_view(category: &'static Category, order: usize, cell: Memo<f32>) -> Div {
+fn category_view(category: &'static Category, order: usize) -> Div {
     // The category's colour, if the theme has them.
     let colour = move || {
         let colours = theme().category_colours;
@@ -149,12 +147,13 @@ fn category_view(category: &'static Category, order: usize, cell: Memo<f32>) -> 
         .iter()
         .map(|&(label, page)| wrapping(cp_link(label, false, move || state::go(page))));
     div()
-        .flex_none()
+        .flex_grow(1.0)
+        .flex_basis(CATEGORY_BASIS)
+        .min_w(0.0)
         .flex()
         .flex_row()
         .items_start()
         .gap(14.0)
-        .dyn_style(move |s| s.w(cell.get()))
         .child(bar)
         .child(
             img(asset(&format!("icons/{}.png", category.icon)))
@@ -208,4 +207,51 @@ pub fn search_page() -> Div {
                     .child(note_box().child(path_steps(&[page.category, page.title], false)))
             },
         ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anti_webui::core::Ui;
+    use anti_webui::core::event::WindowEvent;
+    use anti_webui::core::geometry::{Scale, SizeI};
+    use anti_webui::core::tree::with_doc;
+
+    fn resize(ui: &mut Ui, width: i32) {
+        ui.handle_event(WindowEvent::Resized {
+            size: SizeI::new(width, 900),
+            scale: Scale::ONE,
+        });
+        ui.update();
+    }
+
+    /// How many categories share the first line of the row.
+    fn columns(row: NodeRef) -> usize {
+        let id = row.get().expect("laid out");
+        with_doc(|d| {
+            let tops: Vec<i32> = d
+                .get(id)
+                .expect("node")
+                .children
+                .iter()
+                .map(|c| d.get(*c).expect("child").abs.y)
+                .collect();
+            tops.iter().filter(|y| **y == tops[0]).count()
+        })
+    }
+
+    #[test]
+    fn each_resize_step_lays_out_its_columns_at_once() {
+        let row = node_ref();
+        let mut ui = Ui::new(move || div().w_full().child(categories().node_ref(row)));
+        resize(&mut ui, 700);
+        assert_eq!(columns(row), 2);
+        // One update per step, as one frame of an interactive resize: the count is final at
+        // once, on both sides of 640 and back.
+        for width in (600..=700).rev().chain(600..=700).step_by(3) {
+            resize(&mut ui, width);
+            let wanted = if width >= 640 { 2 } else { 1 };
+            assert_eq!(columns(row), wanted, "at {width} px");
+        }
+    }
 }

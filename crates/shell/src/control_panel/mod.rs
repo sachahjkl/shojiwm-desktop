@@ -18,15 +18,24 @@ use crate::paths::asset;
 use crate::theme::{field_radius, scheme, theme};
 use crate::ui::glyph::{self, Direction};
 use crate::ui::{
-    aero_scroll, cp_link, cp_link_tinted, font, section_title_with, vertical_gradient,
+    aero_scroll_gutter, cp_link, cp_link_tinted, font, section_title_with, vertical_gradient,
 };
 use anti_webui::prelude::*;
+use anti_webui::shell::prelude::outputs;
 
 /// The window's title. The taskbar knows the Control Panel's window by it.
 pub const TITLE: &str = "Control Panel";
-/// The window's size when it opens.
-const WIDTH: i32 = 860;
-const HEIGHT: i32 = 600;
+/// The window's size when it first opens, in logical pixels: wide enough for the home page's two
+/// columns (see `src/md/features/control-panel.md`).
+const WIDTH: i32 = 1000;
+const HEIGHT: i32 = 680;
+/// The smallest the user can make it.
+const MIN_WIDTH: i32 = 640;
+const MIN_HEIGHT: i32 = 420;
+/// The most of the main screen it takes when it opens: of its width, and of its height less
+/// the taskbar.
+const MOST_OF_WIDTH: f32 = 0.9;
+const MOST_OF_HEIGHT: f32 = 0.85;
 /// The height of the address bar.
 const BAR_HEIGHT: f32 = 40.0;
 /// The width of the pane of links.
@@ -80,12 +89,40 @@ pub fn open_page(page: &str) {
     if state::window().is_some() {
         return;
     }
+    let (width, height) = untrack(open_size);
     let options = WindowOptions::new()
         .title(TITLE)
-        .size(WIDTH, HEIGHT)
+        .size(width, height)
+        .min_size(MIN_WIDTH, MIN_HEIGHT)
         .top_level()
         .background(untrack(|| scheme().page));
     state::set_window(Some(open_window(options, window_view)));
+}
+
+/// The size the window opens at: the last one of this session, else the first one, kept within
+/// the main screen.
+fn open_size() -> (i32, i32) {
+    let wanted = state::kept_size().unwrap_or((WIDTH, HEIGHT));
+    let primary = crate::desktop::primary_output_name();
+    let screen = outputs()
+        .into_iter()
+        .find(|o| o.name == primary)
+        .map(|o| (o.logical_size.width, o.logical_size.height));
+    match screen {
+        Some(screen) => fit(wanted, screen, theme().taskbar_height),
+        None => wanted,
+    }
+}
+
+/// `wanted`, no larger than the room of a screen of `screen` with a taskbar of `taskbar`, and
+/// no smaller than the minimum size.
+fn fit(wanted: (i32, i32), screen: (i32, i32), taskbar: f32) -> (i32, i32) {
+    let most_width = (screen.0 as f32 * MOST_OF_WIDTH) as i32;
+    let most_height = ((screen.1 as f32 - taskbar) * MOST_OF_HEIGHT) as i32;
+    (
+        wanted.0.min(most_width).max(MIN_WIDTH),
+        wanted.1.min(most_height).max(MIN_HEIGHT),
+    )
 }
 
 /// Closes the Control Panel.
@@ -186,7 +223,9 @@ fn window_view() -> Div {
         // Built again for each page, so that each page shows from its top.
         .child(dyn_view(move || {
             let key = shown.get();
-            aero_scroll(
+            // The gutter keeps the page's width when the bar comes or goes: the home page's
+            // columns follow that width.
+            aero_scroll_gutter(
                 div()
                     .flex()
                     .flex_col()
@@ -203,6 +242,7 @@ fn window_view() -> Div {
         .h_full()
         .flex()
         .flex_col()
+        .on_resized(|w, h| state::keep_size((w.round() as i32, h.round() as i32)))
         .dyn_style(|s| {
             let c = scheme();
             s.bg(c.page)
@@ -441,4 +481,28 @@ fn side_pane() -> Div {
                 .iter()
                 .map(|&key| link(key, state::page_info(key).title)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_size_fits_a_large_screen_whole() {
+        // 3840 × 2160 at 1.875.
+        assert_eq!(fit((WIDTH, HEIGHT), (2048, 1152), 40.0), (WIDTH, HEIGHT));
+    }
+
+    #[test]
+    fn the_first_size_shrinks_to_a_small_screen() {
+        assert_eq!(fit((WIDTH, HEIGHT), (1024, 768), 40.0), (921, 618));
+    }
+
+    #[test]
+    fn the_size_never_goes_below_the_minimum() {
+        assert_eq!(
+            fit((WIDTH, HEIGHT), (640, 480), 40.0),
+            (MIN_WIDTH, MIN_HEIGHT)
+        );
+    }
 }

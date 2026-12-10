@@ -5,7 +5,8 @@
 //!
 //! Which screen shows each dialog is kept here, by connector name, in shared signals: any UI
 //! thread can open or close one. The layers themselves live on the thread that called
-//! [`install`], one set per screen, each opened while its dialog is open on that screen.
+//! [`install`], one set per screen, each opened while its dialog is open on that screen. The Run
+//! dialog is a normal window instead, which the compositor places (`run::follow`).
 
 mod admin_menu;
 mod alt_tab;
@@ -73,8 +74,8 @@ fn screen_or_primary(name: &str) -> String {
 
 // ----- the Run dialog ----------------------------------------------------------------------------
 
-/// Opens the Run dialog on a screen, by name ("": the main screen). The Start menu and the orb's
-/// menu close.
+/// Opens the Run dialog. The screen, by name ("": the main screen), only says that it is open:
+/// the compositor places the window. The Start menu and the orb's menu close.
 pub fn run_open_on(output_name: &str) {
     crate::start_menu::close();
     admin_menu_close();
@@ -203,16 +204,9 @@ pub fn install() {
             saver_shown().set(shown);
         }
     });
+    run::follow(|| slot(&RUN_ON).with(|on| !on.is_empty()));
     for_each_output(move |output| {
         let name = output.name.clone();
-
-        let here = name.clone();
-        layer_while(
-            &output,
-            move || slot(&RUN_ON).with(|o| *o == here),
-            || dialog_layer("shojiwm-desktop-run"),
-            run::view,
-        );
 
         let here = name.clone();
         layer_while(

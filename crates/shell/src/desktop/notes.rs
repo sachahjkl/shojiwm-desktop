@@ -16,6 +16,7 @@ use crate::paths::state_dir;
 use crate::theme::corner;
 use crate::ui::glyph;
 use crate::ui::{MenuLine, cp_button, font, vertical_gradient};
+use anti_webui::core::window::ResizeEdge;
 use anti_webui::prelude::*;
 use anti_webui::shell::prelude::*;
 use serde_json::Value;
@@ -34,6 +35,12 @@ const MIN_WIDTH: f32 = 140.0;
 const MIN_HEIGHT: f32 = 100.0;
 /// The band at the top, the handle to move the note.
 const BAND: f32 = 22.0;
+/// The strip inside each edge that resizes the note, and the square at each corner. Both lie
+/// in the margin round the text; a corner stays clear of the band's × .
+const EDGE: f32 = 5.0;
+const CORNER: f32 = 9.0;
+/// Where a note's text starts from its sides, from its top, and ends from its bottom.
+const TEXT_MARGIN: (f32, f32, f32) = (8.0, BAND + 4.0, 10.0);
 /// How far from its note a new note made beside it goes.
 const BESIDE: f32 = 24.0;
 /// How long after the last key the text is written.
@@ -1452,6 +1459,132 @@ struct Drag {
     bounds: (f32, f32, f32, f32),
 }
 
+/// A note's place and size after a drag of `edge` by `dx`, `dy` from `from` (x, y, width,
+/// height), inside a screen of `area`. The edge opposite the dragged one stays; the note keeps
+/// its minimum size.
+fn resized(
+    from: (f32, f32, f32, f32),
+    edge: ResizeEdge,
+    dx: f32,
+    dy: f32,
+    area: (f32, f32),
+) -> (f32, f32, f32, f32) {
+    use ResizeEdge::*;
+    let (x, y, w, h) = from;
+    let (left, right) = (
+        matches!(edge, Left | TopLeft | BottomLeft),
+        matches!(edge, Right | TopRight | BottomRight),
+    );
+    let (top, bottom) = (
+        matches!(edge, Top | TopLeft | TopRight),
+        matches!(edge, Bottom | BottomLeft | BottomRight),
+    );
+    // One axis: the start and length after moving the start or the end by `d`.
+    let axis = |start: f32,
+                length: f32,
+                d: f32,
+                moves_start: bool,
+                moves_end: bool,
+                room: f32,
+                min: f32| {
+        let end = start + length;
+        if moves_start {
+            let start = (start + d).max(0.0).min(end - min);
+            (start, end - start)
+        } else if moves_end {
+            (start, (length + d).min(room - start).max(min))
+        } else {
+            (start, length)
+        }
+    };
+    let (x, w) = axis(x, w, dx, left, right, area.0, MIN_WIDTH);
+    let (y, h) = axis(y, h, dy, top, bottom, area.1, MIN_HEIGHT);
+    (x, y, w, h)
+}
+
+/// The editor of a note, placed: its box takes all of the sheet between the band and the resize
+/// strips, and the margin round the text is its padding. A press in that margin is then a press
+/// in the editor (the caret, a selection), not on the sheet, which took the keyboard from it.
+fn text_area(field: TextEditor) -> TextEditor {
+    field
+        .absolute()
+        .left(EDGE)
+        .top(BAND + 1.0)
+        .right(EDGE)
+        .bottom(EDGE)
+        .pl(TEXT_MARGIN.0 - EDGE)
+        .pt(TEXT_MARGIN.1 - BAND - 1.0)
+        .pr(TEXT_MARGIN.0 - EDGE)
+        .pb(TEXT_MARGIN.2 - EDGE)
+}
+
+/// The cursor over the handle of `edge`.
+fn resize_cursor(edge: ResizeEdge) -> CursorIcon {
+    match edge {
+        ResizeEdge::Top | ResizeEdge::Bottom => CursorIcon::NsResize,
+        ResizeEdge::Left | ResizeEdge::Right => CursorIcon::EwResize,
+        ResizeEdge::TopLeft | ResizeEdge::BottomRight => CursorIcon::NwseResize,
+        ResizeEdge::TopRight | ResizeEdge::BottomLeft => CursorIcon::NeswResize,
+    }
+}
+
+/// The handle of `edge`: a strip inside the edge, or a square in the corner. A drag on it
+/// resizes the note (`resized`); the release keeps the place and the size.
+fn resize_handle(
+    edge: ResizeEdge,
+    id: Rc<str>,
+    place: Signal<(f32, f32)>,
+    size: Signal<(f32, f32)>,
+    area: Signal<(f32, f32)>,
+    shown_at: impl Fn() -> (f32, f32) + 'static,
+) -> Div {
+    use ResizeEdge::*;
+    let handle = div().absolute().cursor(resize_cursor(edge));
+    let handle = match edge {
+        Top => handle.top(0.0).left(CORNER).right(CORNER).h(EDGE),
+        Bottom => handle.bottom(0.0).left(CORNER).right(CORNER).h(EDGE),
+        Left => handle.left(0.0).top(CORNER).bottom(CORNER).w(EDGE),
+        Right => handle.right(0.0).top(CORNER).bottom(CORNER).w(EDGE),
+        TopLeft => handle.top(0.0).left(0.0).size(CORNER),
+        TopRight => handle.top(0.0).right(0.0).size(CORNER),
+        BottomLeft => handle.bottom(0.0).left(0.0).size(CORNER),
+        BottomRight => handle.bottom(0.0).right(0.0).size(CORNER),
+    };
+    let from = Rc::new(Cell::new((0.0f32, 0.0f32, 0.0f32, 0.0f32)));
+    handle.grab_threshold(0.0).on_grab(move |g| match g.phase {
+        GrabPhase::Start => {
+            let (x, y) = untrack(&shown_at);
+            let (w, h) = size.get_untracked();
+            from.set((x, y, w, h));
+        }
+        GrabPhase::Move => {
+            let (aw, ah) = area.get_untracked();
+            let (x, y, w, h) = resized(from.get(), edge, g.total.x, g.total.y, (aw, ah));
+            batch(|| {
+                place.set((x, y));
+                size.set((w, h));
+            });
+        }
+        GrabPhase::End => {
+            let (x, y) = place.get_untracked();
+            let (w, h) = size.get_untracked();
+            change_note(&id, |n| {
+                n.x = x.round();
+                n.y = y.round();
+                n.width = w.round();
+                n.height = h.round();
+            });
+        }
+        GrabPhase::Cancel => {
+            let (x, y, w, h) = from.get();
+            batch(|| {
+                place.set((x, y));
+                size.set((w, h));
+            });
+        }
+    })
+}
+
 fn note_view(note: Note, desk: Desk) -> Div {
     let s = store();
     let id: Rc<str> = note.id.clone().into();
@@ -1610,12 +1743,9 @@ fn note_view(note: Note, desk: Desk) -> Div {
         .text(start)
         .editor_ref(editor)
         .node_ref(field_ref)
-        .w_full()
-        .h_full()
         .overflow_y_scroll()
         .bg(Color::TRANSPARENT)
         .border(0.0)
-        .p(0.0)
         .text_size(14.0)
         .text_color(INK)
         .dyn_style(|s| {
@@ -1665,8 +1795,7 @@ fn note_view(note: Note, desk: Desk) -> Div {
             }
         });
 
-    let sized_from = Rc::new(Cell::new((0.0f32, 0.0f32)));
-    let corner_id = id.clone();
+    // The grip's lines only show the corner; its handle resizes the note.
     let grip = div()
         .absolute()
         .right(0.0)
@@ -1677,28 +1806,25 @@ fn note_view(note: Note, desk: Desk) -> Div {
         .items_end()
         .justify_end()
         .p(1.0)
-        .cursor(CursorIcon::Move)
         .text_size(9.0)
+        // Only a picture: a press on it goes to the text under it.
+        .pointer_events_none()
         .dyn_style(move |s| s.text_color(colour.get().palette().grip))
-        .on_grab(move |g| match g.phase {
-            GrabPhase::Start => sized_from.set(size.get_untracked()),
-            GrabPhase::Move => {
-                let (w, h) = sized_from.get();
-                size.set((
-                    (w + g.total.x).max(MIN_WIDTH),
-                    (h + g.total.y).max(MIN_HEIGHT),
-                ));
-            }
-            GrabPhase::End => {
-                let (w, h) = size.get_untracked();
-                change_note(&corner_id, |n| {
-                    n.width = w.round();
-                    n.height = h.round();
-                });
-            }
-            GrabPhase::Cancel => size.set(sized_from.get()),
-        })
         .child(glyph::grip(9.0));
+    // Over everything else of the note, the corners last: they win over the edges.
+    let handles: Vec<Div> = [
+        ResizeEdge::Top,
+        ResizeEdge::Bottom,
+        ResizeEdge::Left,
+        ResizeEdge::Right,
+        ResizeEdge::TopLeft,
+        ResizeEdge::TopRight,
+        ResizeEdge::BottomLeft,
+        ResizeEdge::BottomRight,
+    ]
+    .into_iter()
+    .map(|edge| resize_handle(edge, id.clone(), place, size, area, shown_at))
+    .collect();
 
     let asking = {
         let id = id.clone();
@@ -1749,17 +1875,10 @@ fn note_view(note: Note, desk: Desk) -> Div {
                 }),
         )
         .child(band)
-        .child(
-            div()
-                .absolute()
-                .left(8.0)
-                .top(BAND + 4.0)
-                .right(8.0)
-                .bottom(10.0)
-                .child(field),
-        )
+        .child(text_area(field))
         .child(grip)
         .child(show(asking, move || question(&question_id)))
+        .children(handles)
 }
 
 /// Windows 7's question before a note with text goes, on the note itself.
@@ -2310,6 +2429,90 @@ mod tests {
         ];
         assert_eq!(bounds(&all), Some((0.0, -200.0, 3200.0, 1080.0)));
         assert_eq!(bounds(&[]), None);
+    }
+
+    /// Each point of the sheet's margin round the text, in a note of 260 × 200.
+    #[test]
+    fn a_press_in_the_margin_round_the_text_types_in_the_note() {
+        use anti_webui::core::Ui;
+        use anti_webui::core::event::{KeyEvent, WindowEvent};
+        use anti_webui::core::geometry::{PointF, Scale, SizeI};
+        for (x, y) in [(6.0, 60.0), (254.0, 60.0), (100.0, 24.0), (100.0, 193.0)] {
+            let text = Rc::new(RefCell::new(String::from("ab")));
+            let seen = text.clone();
+            let mut ui = Ui::new(move || {
+                div().relative().w(260.0).h(200.0).child(text_area(
+                    text_editor()
+                        .text("ab")
+                        .text_size(14.0)
+                        .on_change(move |now: &str| *seen.borrow_mut() = now.to_owned()),
+                ))
+            });
+            ui.handle_event(WindowEvent::Resized {
+                size: SizeI::new(400, 300),
+                scale: Scale::ONE,
+            });
+            ui.handle_event(WindowEvent::Focused(true));
+            ui.update();
+            for pressed in [true, false] {
+                ui.handle_event(WindowEvent::PointerButton {
+                    position: PointF::new(x, y),
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::default(),
+                    time: 0,
+                });
+            }
+            ui.update();
+            for pressed in [true, false] {
+                ui.handle_event(WindowEvent::Key(KeyEvent {
+                    key: Key::Character("Z".into()),
+                    text: pressed.then(|| "Z".into()),
+                    modifiers: Modifiers::default(),
+                    pressed,
+                    repeat: false,
+                }));
+            }
+            ui.update();
+            assert!(
+                text.borrow().contains('Z'),
+                "press at {x}, {y}: {}",
+                text.borrow()
+            );
+        }
+    }
+
+    #[test]
+    fn a_drag_of_the_left_edge_keeps_the_right_edge() {
+        let from = (100.0, 50.0, 220.0, 200.0);
+        let area = (1920.0, 1080.0);
+        assert_eq!(
+            resized(from, ResizeEdge::Left, -30.0, 99.0, area),
+            (70.0, 50.0, 250.0, 200.0)
+        );
+        // Past the minimum, the left edge stops; the right one never moves.
+        assert_eq!(
+            resized(from, ResizeEdge::Left, 500.0, 0.0, area),
+            (320.0 - MIN_WIDTH, 50.0, MIN_WIDTH, 200.0)
+        );
+    }
+
+    #[test]
+    fn a_corner_resizes_both_axes_inside_the_screen() {
+        let from = (100.0, 50.0, 220.0, 200.0);
+        let area = (400.0, 300.0);
+        assert_eq!(
+            resized(from, ResizeEdge::BottomRight, 500.0, -500.0, area),
+            (100.0, 50.0, 300.0, MIN_HEIGHT)
+        );
+        assert_eq!(
+            resized(from, ResizeEdge::TopLeft, -500.0, -500.0, area),
+            (0.0, 0.0, 320.0, 250.0)
+        );
+        assert_eq!(
+            resized(from, ResizeEdge::TopRight, 10.0, 20.0, area),
+            (100.0, 70.0, 230.0, 180.0)
+        );
     }
 
     #[test]

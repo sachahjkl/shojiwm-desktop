@@ -58,6 +58,9 @@ A desktop in two looks (Kernel, the default, and Aero, Windows 7's) on the Shoji
 - [features/desktop-menu.md](features/desktop-menu.md): the right-click menu of the desktop,
   of an icon and of a note: one layer per screen kept mapped, inside the work area, placed and
   flipped by the shell, closed by a press outside or Escape.
+- [features/control-panel.md](features/control-panel.md): the Control Panel's window, its
+  first size from the screen and its kept size, and the home page's columns decided by the
+  layout in one pass, with the scroll bar's gutter kept (the flicker while resizing).
 - [features/desktop-gadgets.md](features/desktop-gadgets.md): the CPU Meter and the Clock on the
   desktop: they stop while the saver or the lock screen covers them, and the Meter's dials move
   at 30 steps a second, not at the display's rate.
@@ -68,6 +71,8 @@ A desktop in two looks (Kernel, the default, and Aero, Windows 7's) on the Shoji
 - [features/program-search.md](features/program-search.md): what the launcher and the Start
   menu's search find (names first, then the other fields of a program, every typed word needed),
   the description on each program row and the tooltip of its `.desktop` details.
+- [features/run-dialog.md](features/run-dialog.md): Run as a normal window that the
+  compositor frames, moves and resizes, with its history and suggestions in popups.
 - [features/screen-savers.md](features/screen-savers.md): one module per screen saver behind a
   small trait, the flat and the 3D savers drawn on the GPU in a `gpu_canvas` (triangles from a
   `Sketch`, lit meshes), Clock as text, the steps paced by a timer, the same code for the full screen and the Control

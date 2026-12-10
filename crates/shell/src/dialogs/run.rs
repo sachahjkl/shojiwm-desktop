@@ -1,6 +1,7 @@
-//! The Run dialog (Super+R), as Windows 7 shows it above the Start button (QML `RunDialog`,
-//! `RunState`): the glass frame with its caption, the page with the run icon and the sentence,
-//! the Open field with the history under its arrow, then OK and Cancel.
+//! The Run dialog (Super+R), as Windows 7 shows it (QML `RunDialog`, `RunState`): a normal
+//! window that the compositor frames, moves and resizes, with the run icon and the sentence,
+//! the Open field with the history under its arrow, then OK and Cancel. See
+//! `src/md/features/run-dialog.md`.
 //!
 //! The field starts with the last command, selected. Typing opens the suggestions under it
 //! (`completion`): the history, the programs, the commands of `PATH`, the names of a path; the
@@ -12,21 +13,18 @@
 //! of `PATH` runs (the whole line, through the shell), another path that exists opens. A
 //! command whose program cannot be found stays in the field, with a message under it.
 //!
-//! A drag on the caption moves the dialog, as a window, and it opens there again on that screen
-//! (`place`). The suggestions open over the field when their rows do not fit under it; the best
-//! one is then at the bottom, next to the field, and Up goes on to the next one.
+//! The history and the suggestions are popups under the field: they can leave the window, and
+//! the compositor flips them over the field at the bottom of the screen.
 
 mod completion;
-mod place;
 
-use super::frame::{button_band, caption_grip, dialog_frame, dialog_page};
+use super::frame::button_band;
 use super::run_close;
 use crate::apps::{Latest, run_in_order};
 use crate::paths::{asset, state_dir};
-use crate::theme::{bar_at_top, item_radius, scheme, theme};
+use crate::theme::{item_radius, scheme, theme};
 use crate::ui::{cp_button, dark_look, font, ink_asset, marked_text, popup_frame, shell_icon};
 use anti_webui::prelude::*;
-use anti_webui::shell::prelude::*;
 use completion::{Entry, Kind, Suggestion};
 use serde_json::Value;
 use std::cell::Cell;
@@ -36,10 +34,13 @@ use std::sync::Arc;
 
 /// How many commands the history keeps, as Windows' RunMRU.
 const HISTORY_KEPT: usize = 26;
-/// The width of the dialog.
-const WIDTH: f32 = 420.0;
-/// How far the dialog keeps from the bar and from the screen's left edge.
-const MARGIN: f32 = 12.0;
+/// The window's size when it opens, and the smallest the user can make it.
+pub const WIDTH: i32 = 420;
+pub const HEIGHT: i32 = 196;
+pub const MIN_WIDTH: i32 = 340;
+pub const MIN_HEIGHT: i32 = 180;
+/// The space between the field and its lists.
+const LIST_GAP: i32 = 2;
 /// The height of the field, and of a row of the history.
 const FIELD_HEIGHT: f32 = 24.0;
 const HISTORY_ROW_HEIGHT: f32 = 20.0;
@@ -180,12 +181,8 @@ struct State {
     /// The names of the folder last read for a path, and the folder being read.
     listing: Signal<Option<(PathBuf, Arc<Vec<Entry>>)>>,
     listing_wanted: Signal<Option<PathBuf>>,
-    /// The field with its arrow, for where it is on the screen.
+    /// The field with its arrow: the lists hang from it.
     combo: NodeRef,
-    /// The size of the screen, in logical pixels: the layer covers all of it.
-    screen: (f32, f32),
-    /// The suggestions open under the field, else over it.
-    below: Signal<bool>,
 }
 
 impl State {
@@ -195,6 +192,12 @@ impl State {
         self.typed.set(text.to_owned());
         last_length.set(text.chars().count());
         self.field.focus();
+    }
+
+    /// Closes the history and the suggestions; the next edit opens the suggestions again.
+    fn close_lists(&self) {
+        self.list_open.set(false);
+        self.hushed.set(true);
     }
 
     fn choose(&self, index: usize, last_length: &Cell<usize>) {
@@ -262,7 +265,6 @@ impl State {
             return;
         }
         found.retain(|s| s.app.is_some() || s.text != query);
-        self.choose_side();
         self.chosen.set(None);
         self.suggestions.set(found);
         if self.inline_wanted.get_untracked().as_deref() != Some(query) {
@@ -285,24 +287,6 @@ impl State {
             .map_or(full.len(), |(at, _)| at);
         self.field.set_text(&full, (cut, full.len()));
         self.typed.set(full);
-    }
-
-    /// Opens the suggestions under the field when the most rows they show fit there, else over
-    /// it. The most rows, not the rows now: the side stays the same while typing.
-    fn choose_side(&self) {
-        let Some(field) = self.combo.logical_rect() else {
-            return;
-        };
-        let t = untrack(theme);
-        let list = place::list_height(completion::SHOWN, t.popup_item_height);
-        self.below.set(place::list_below(
-            field.y,
-            field.y + field.height,
-            list,
-            self.screen.1,
-            t.taskbar_height,
-            untrack(bar_at_top),
-        ));
     }
 
     /// Moves the pick in the suggestions: `further` to the next one, else back to the field.
@@ -356,14 +340,38 @@ impl State {
     }
 }
 
-/// The dialog over its screen: a click outside of it closes it.
-pub fn view(output: Output) -> Div {
-    let screen = untrack(|| {
-        output
-            .current()
-            .map_or(output.logical_size, |o| o.logical_size)
+/// Opens the Run window while `wanted` says so, and closes it when it stops saying so. Closing
+/// the window from its frame calls [`run_close`]. Call once, from `dialogs::install`.
+pub fn follow(wanted: impl Fn() -> bool + 'static) {
+    let wanted = memo(wanted);
+    let window: Rc<std::cell::RefCell<Option<WindowHandle>>> = Rc::default();
+    effect(move || {
+        let open = window.borrow().as_ref().is_some_and(WindowHandle::is_open);
+        if wanted.get() == open {
+            return;
+        }
+        if open {
+            if let Some(handle) = window.borrow_mut().take() {
+                handle.close();
+            }
+            return;
+        }
+        let options = WindowOptions::new()
+            .title("Run")
+            .size(WIDTH, HEIGHT)
+            .min_size(MIN_WIDTH, MIN_HEIGHT)
+            .top_level()
+            .background(untrack(|| scheme().page));
+        let handle = open_window(options, || {
+            on_cleanup(run_close);
+            view()
+        });
+        *window.borrow_mut() = Some(handle);
     });
-    let screen = (screen.width as f32, screen.height as f32);
+}
+
+/// The content of the Run window: the page, its room, then the band of buttons.
+fn view() -> Div {
     let state = State {
         history: signal(Vec::new()),
         typed: signal(String::new()),
@@ -381,8 +389,6 @@ pub fn view(output: Output) -> Div {
         listing: signal(None),
         listing_wanted: signal(None),
         combo: node_ref(),
-        screen,
-        below: signal(true),
     };
     // The applications and the commands of `PATH`: the commands are read from the disk, the
     // programs' `Exec` lines come from the index.
@@ -405,19 +411,12 @@ pub fn view(output: Output) -> Div {
     });
     // The length before the last edit: completion follows typing, not deleting.
     let last_length = Rc::new(Cell::new(0));
-    // The history and the place kept for this screen, read in a task. The dialog shows once
-    // its place is known; the field then starts with the last command, unless something was
-    // typed by then.
-    let name = output.name.clone();
-    let at: Signal<Option<(f32, f32)>> = signal(None);
-    let placed = signal(false);
+    // The history, read in a task. The field then starts with the last command, unless
+    // something was typed by then.
     {
         let last_length = last_length.clone();
-        let name = name.clone();
         request_frame(move |_| state.field.focus());
-        task(move || (load_history(), place::load(&name))).then(move |(history, kept)| {
-            at.set(kept);
-            placed.set(true);
+        task(load_history).then(move |history| {
             let first = history.first().cloned().unwrap_or_default();
             state.history.set(history);
             if state.typed.with_untracked(String::is_empty)
@@ -456,9 +455,23 @@ pub fn view(output: Output) -> Div {
         });
     });
 
-    let page = dialog_page()
+    div()
+        .w_full()
+        .h_full()
+        .flex()
+        .flex_col()
+        .dyn_style(|s| {
+            let c = scheme();
+            s.bg(c.page)
+                .text_color(c.text)
+                .font_family(font())
+                .text_size(theme().font_size)
+        })
+        // A press anywhere in the window closes the lists, as a press elsewhere closes a menu.
+        .on_pointer_down(move |_| state.close_lists())
         .child(
             div()
+                .flex_none()
                 .flex()
                 .flex_col()
                 .gap(14.0)
@@ -481,6 +494,8 @@ pub fn view(output: Output) -> Div {
                 .child(open_row(state, last_length, accept.clone()))
                 .child(not_found_line(state)),
         )
+        // The room a taller window gives: the buttons stay at the bottom.
+        .child(div().flex_1().min_h(0.0))
         .child(button_band(
             (BAND_DARK, BAND_LIGHT),
             None,
@@ -492,73 +507,7 @@ pub fn view(output: Output) -> Div {
                 .into_view(),
                 cp_button("Cancel", run_close).into_view(),
             ]),
-        ));
-
-    // Where it is: the place kept for this screen, else above the Start button. A drag on the
-    // caption moves it and keeps the new place.
-    let frame_ref = node_ref();
-    let grab_offset: Rc<Cell<(f32, f32)>> = Rc::default();
-    let grabbed = move |e: &GrabEvent| {
-        let scale = window_scale().as_f32();
-        let pointer = (e.position.x / scale, e.position.y / scale);
-        let Some(rect) = frame_ref.logical_rect() else {
-            return;
-        };
-        match e.phase {
-            GrabPhase::Start => {
-                grab_offset.set((pointer.0 - rect.x, pointer.1 - rect.y));
-            }
-            GrabPhase::Move => {
-                let off = grab_offset.get();
-                at.set(Some(place::clamp(
-                    (pointer.0 - off.0, pointer.1 - off.1),
-                    (rect.width, rect.height),
-                    screen,
-                )));
-            }
-            GrabPhase::End | GrabPhase::Cancel => {
-                if let Some(now) = at.get_untracked() {
-                    let name = name.clone();
-                    run_in_order(move || place::save(&name, now));
-                }
-                // The field takes the keys back, once the press is over: typing goes on where
-                // it was.
-                let field = state.field;
-                request_frame(move |_| field.focus());
-            }
-        }
-    };
-    let frame = dialog_frame("Run", WIDTH, page)
-        .child(caption_grip(grabbed))
-        .node_ref(frame_ref)
-        .absolute()
-        .dyn_style(move |s| {
-            let s = match at.get() {
-                Some((x, y)) => s.left(x).top(y),
-                None => {
-                    let away = theme().taskbar_height + MARGIN;
-                    let s = s.left(MARGIN);
-                    if bar_at_top() {
-                        s.top(away)
-                    } else {
-                        s.bottom(away)
-                    }
-                }
-            };
-            if placed.get() { s } else { s.hidden() }
-        })
-        // A press in the window keeps it, and closes the lists.
-        .on_pointer_down(move |e| {
-            e.stop_propagation();
-            state.list_open.set(false);
-            state.hushed.set(true);
-        });
-
-    div()
-        .size_full()
-        .relative()
-        .on_pointer_down(|_| run_close())
-        .child(frame)
+        ))
 }
 
 /// "Open:" and the field, with its arrow and the history under it.
@@ -602,6 +551,12 @@ fn open_row(state: State, last_length: Rc<Cell<usize>>, accept: Rc<dyn Fn()>) ->
                 .text_color(scheme().text)
                 .selection_color(PICKED)
         })
+        // The window lost the keyboard: the lists, which take no grab, go with it.
+        .on_focus_change(move |focused| {
+            if !focused {
+                state.close_lists();
+            }
+        })
         .on_input(move |typed| {
             state.not_found.set(String::new());
             let length = typed.chars().count();
@@ -642,8 +597,7 @@ fn open_row(state: State, last_length: Rc<Cell<usize>>, accept: Rc<dyn Fn()>) ->
                     if open {
                         state.pick.update(|p| *p = p.saturating_sub(1));
                     } else if suggesting {
-                        // Over the field the list is upside down: Up goes on to the next one.
-                        state.step(!state.below.get_untracked());
+                        state.step(false);
                     }
                 }
                 Key::Named(NamedKey::ArrowDown) => {
@@ -652,7 +606,7 @@ fn open_row(state: State, last_length: Rc<Cell<usize>>, accept: Rc<dyn Fn()>) ->
                             .pick
                             .update(|p| *p = (*p + 1).min(count.saturating_sub(1)));
                     } else if suggesting {
-                        state.step(state.below.get_untracked());
+                        state.step(true);
                     } else {
                         state.pick.set(0);
                         state.list_open.set(count > 0);
@@ -749,45 +703,37 @@ fn open_row(state: State, last_length: Rc<Cell<usize>>, accept: Rc<dyn Fn()>) ->
 /// The size of a suggestion's icon.
 const SUGGESTION_ICON: f32 = 16.0;
 
-/// The suggestions, under the field and over the rest of the page, in a popup's frame.
+/// A list under the field, as wide as it, in a popup: it can leave the window, and the
+/// compositor flips it over the field when it does not fit under it. It takes no grab, so the
+/// field keeps the keys; the dialog closes it (`State::close_lists`).
+fn list_popup(state: State, list: Div) -> Popup {
+    popup()
+        .kind(PopupKind::List)
+        .placement(Placement::BelowStart)
+        .anchor(state.combo)
+        .match_anchor_width()
+        .gap(LIST_GAP)
+        // A press between the rows keeps the list: the window's own press closes it.
+        .child(list.on_pointer_down(|e| e.stop_propagation()))
+}
+
+/// The suggestions, under the field, in a popup's frame.
 fn suggestion_list(state: State, run: Rc<dyn Fn(usize)>) -> Show {
     show(
         move || state.suggesting(),
         move || {
             let run = run.clone();
-            popup_frame()
-                .absolute()
-                .left(0.0)
-                .right(0.0)
-                .dyn_style(move |s| {
-                    if state.below.get() {
-                        s.top(FIELD_HEIGHT + place::LIST_GAP)
-                    } else {
-                        s.bottom(FIELD_HEIGHT + place::LIST_GAP)
-                    }
-                })
-                .z_index(10)
-                .px(1.0)
-                .py(2.0)
-                // A press between the rows keeps the list.
-                .on_pointer_down(|e| e.stop_propagation())
-                .child(dyn_view(move || {
-                    let rows: Vec<Div> = state
-                        .suggestions
-                        .get()
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, s)| suggestion_row(state, i, s, run.clone()))
-                        .collect();
-                    // Over the field, the best one is at the bottom, next to it.
-                    let column = div().flex();
-                    if state.below.get() {
-                        column.flex_col()
-                    } else {
-                        column.flex_col_reverse()
-                    }
-                    .children(rows)
-                }))
+            let rows = popup_frame().px(1.0).py(2.0).child(dyn_view(move || {
+                let rows: Vec<Div> = state
+                    .suggestions
+                    .get()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, s)| suggestion_row(state, i, s, run.clone()))
+                    .collect();
+                div().flex().flex_col().children(rows)
+            }));
+            list_popup(state, rows)
         },
     )
 }
@@ -822,7 +768,6 @@ fn suggestion_row(state: State, index: usize, s: Suggestion, run: Rc<dyn Fn(usiz
                 state.chosen.set(Some(index));
             }
         })
-        // On the press: the frame closes the lists on it.
         .on_pointer_down(move |e| {
             e.stop_propagation();
             run(index);
@@ -864,25 +809,23 @@ fn suggestion_row(state: State, index: usize, s: Suggestion, run: Rc<dyn Fn(usiz
         )
 }
 
-/// The history, under the field and over the rest of the page, while it is open.
+/// The history, under the field in a popup, while it is open.
 fn history_list(state: State, last_length: Rc<Cell<usize>>) -> Show {
     show(
         move || state.list_open.get(),
         move || {
             let last_length = last_length.clone();
-            div()
-                .absolute()
-                .left(0.0)
-                .right(0.0)
-                .top(FIELD_HEIGHT)
-                .z_index(10)
+            let rows = div()
                 .flex()
                 .flex_col()
                 .p(1.0)
                 .border(1.0)
                 .dyn_style(|s| {
                     let c = scheme();
-                    s.bg(c.field).border_color(c.field_border)
+                    s.bg(c.field)
+                        .border_color(c.field_border)
+                        .font_family(font())
+                        .text_size(theme().font_size)
                 })
                 .child(dyn_view(move || {
                     let rows: Vec<Div> = state
@@ -893,7 +836,8 @@ fn history_list(state: State, last_length: Rc<Cell<usize>>) -> Show {
                         .map(|(i, entry)| history_row(state, i, entry, last_length.clone()))
                         .collect();
                     div().flex().flex_col().children(rows)
-                }))
+                }));
+            list_popup(state, rows)
         },
     )
 }
@@ -913,7 +857,6 @@ fn history_row(state: State, index: usize, entry: String, last_length: Rc<Cell<u
                 state.pick.set(index);
             }
         })
-        // On the press: the frame closes the list on it.
         .on_pointer_down(move |e| {
             e.stop_propagation();
             state.choose(index, &last_length);

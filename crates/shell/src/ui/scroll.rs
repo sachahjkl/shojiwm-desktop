@@ -98,6 +98,17 @@ struct Thumb {
 /// `content` in a box that scrolls up and down, with the Windows 7 bar at its right while the
 /// content is taller than the box. Give what comes back its height (`h`, `flex_1`, `max_h`).
 pub fn aero_scroll(content: impl IntoView) -> Div {
+    scroll(content, false)
+}
+
+/// [`aero_scroll`], with the bar's room kept at the right while the bar does not show: the
+/// content's width never changes with its height. For content whose layout follows its width
+/// (see `src/md/features/control-panel.md`).
+pub fn aero_scroll_gutter(content: impl IntoView) -> Div {
+    scroll(content, true)
+}
+
+fn scroll(content: impl IntoView, gutter: bool) -> Div {
     let view = node_ref();
     let offset = signal(0.0f32);
     let view_height = signal(0.0f32);
@@ -122,15 +133,28 @@ pub fn aero_scroll(content: impl IntoView) -> Div {
                 .child(content),
         );
     let overflows = memo(move || content_height.get() > view_height.get() + 0.5);
+    let shown_bar = show(
+        move || overflows.get(),
+        move || bar(view, offset, view_height, content_height),
+    );
+    let side = if gutter {
+        // A row: the bar, when it shows, takes the gutter's height.
+        div()
+            .flex_none()
+            .w(THICKNESS)
+            .flex()
+            .flex_row()
+            .child(shown_bar)
+            .into_view()
+    } else {
+        shown_bar.into_view()
+    };
     div()
         .flex()
         .flex_row()
         .min_h(0.0)
         .child(viewport)
-        .child(show(
-            move || overflows.get(),
-            move || bar(view, offset, view_height, content_height),
-        ))
+        .child(side)
 }
 
 fn bar(

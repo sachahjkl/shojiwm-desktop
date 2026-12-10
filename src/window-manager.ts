@@ -80,6 +80,8 @@ export const WIN_PLACED = createWindowState<boolean>("placed", {
 });
 
 // The close's curve played backwards: opening is the close in reverse.
+/** The app id of the desktop shell's own windows (`crates/shell`, `main.rs`). */
+const SHELL_APP_ID = "shojiwm-shell";
 const OPEN_EASING = cubicBezier(0, 0, 0.6, 1);
 const CLOSE_EASING = cubicBezier(0.4, 0, 1, 1);
 const MINIMIZE_CHANNEL = "desktop.minimize";
@@ -289,6 +291,17 @@ export class FloatingWindowManager {
    */
   private lastPlace = new Map<string, { output: string; rect: Rect }>();
   /**
+   * The key of a program's kept place: its app id. The desktop shell's
+   * windows (the Control Panel, Run, Properties) share one app id, so each
+   * of them is kept by its title too: Run must not open where the Control
+   * Panel was.
+   */
+  private placeKey(window: WaylandWindow, appId: string): string {
+    return appId === SHELL_APP_ID
+      ? `${appId}\t${window.title.peek() ?? ""}`
+      : appId;
+  }
+  /**
    * Each window's app id, read while it lives: a window whose client has
    * gone has none any more when it closes.
    */
@@ -490,15 +503,17 @@ export class FloatingWindowManager {
    */
   private rememberedRect(window: WaylandWindow, natural: Rect): Rect | null {
     const appId = window.appId();
-    const place = appId ? this.lastPlace.get(appId) : undefined;
-    if (!appId || !place) {
+    const key = appId ? this.placeKey(window, appId) : undefined;
+    const place = key ? this.lastPlace.get(key) : undefined;
+    if (!appId || !key || !place) {
       return null;
     }
     for (const other of this.windowsById.values()) {
       if (
         other.id !== window.id &&
         !this.closing.has(other.id) &&
-        other.appId() === appId
+        other.appId() === appId &&
+        this.placeKey(other, appId) === key
       ) {
         return null;
       }
@@ -533,7 +548,10 @@ export class FloatingWindowManager {
       ? window.state[WIN_RESTORE_RECT]()
       : window.state[WIN_RECT]();
     if (rect) {
-      this.lastPlace.set(appId, { output, rect: snapshotRect(rect) });
+      this.lastPlace.set(this.placeKey(window, appId), {
+        output,
+        rect: snapshotRect(rect),
+      });
     }
   }
 
