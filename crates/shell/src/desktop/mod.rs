@@ -3,10 +3,8 @@
 //!
 //! The desktop is a background layer that asks for no blur (`no_blur`). It takes the keyboard when
 //! clicked, for Delete, F2, Return and Ctrl+A, and holds it while an icon is renamed or a note is
-//! typed in. Its right-click menu opens in an overlay layer of its own over everything while it
-//! is open: ShojiWM hit-tests the windows before the popups of a background surface, so a popup
-//! of the desktop itself would be drawn over a window and let the window take its clicks. A
-//! click anywhere else on the screen closes it, as on Windows 7, and so does Escape.
+//! typed in. Its right-click menu opens in an overlay layer of its own, kept mapped over the work
+//! area: see `src/md/features/desktop-menu.md`.
 
 mod files;
 mod gadgets;
@@ -14,8 +12,10 @@ mod icons;
 mod notes;
 pub mod wallpaper;
 
+use crate::catcher::{self, Reach};
 use crate::settings::settings;
-use crate::ui::popup_menu;
+use crate::theme::bar_at_top;
+use crate::ui::popup_menu_sized;
 use anti_webui::prelude::*;
 use anti_webui::shell::prelude::*;
 use icons::{Desk, ICONS_MIME, IconDrag, dragged_icons, end_drag};
@@ -36,8 +36,11 @@ pub fn open(output: Output) {
             .keyboard(Keyboard::OnDemand),
         move || view(desk),
     );
-    // The keyboard stays with the desktop while an icon is renamed or a note is typed in.
-    let holds = memo(move || desk.rename_key.with(|k| !k.is_empty()) || notes::editing());
+    // The keyboard stays with the desktop while an icon is renamed or a note is typed in. Only
+    // the desktop of the screen that shows them asks: with two layers that ask for it at once,
+    // the compositor gives it to one of them, often the other screen's.
+    let screen = output.name.clone();
+    let holds = memo(move || desk.rename_key.with(|k| !k.is_empty()) || notes::editing_on(&screen));
     effect(move || {
         layer.set_keyboard(if holds.get() {
             Keyboard::Exclusive
@@ -46,23 +49,59 @@ pub fn open(output: Output) {
         });
     });
 
+    // The menu's layer stays mapped, with no input and no keyboard while no menu is open: an
+    // opening then draws in the next frame, with no new surface to configure first. It keeps out
+    // of the bar's room, so the menu placed inside it never covers the taskbar.
     let menu_open = memo(move || desk.menu.with(Option::is_some));
+    let menu = open_layer(
+        LayerOptions::new()
+            .layer(Layer::Overlay)
+            .anchor(Anchor::ALL)
+            .exclusive(Exclusive::None)
+            .keyboard(Keyboard::None)
+            .input_region(InputRegion::Empty)
+            .output(&output)
+            .namespace("no_blur"),
+        move || menu_layer(desk),
+    );
     effect(move || {
-        if !menu_open.get() {
-            return;
-        }
-        // Closed with this run of the effect, when the menu closes.
-        open_layer(
-            LayerOptions::new()
-                .layer(Layer::Overlay)
-                .anchor(Anchor::ALL)
-                .exclusive(Exclusive::Ignore)
-                .keyboard(Keyboard::Exclusive)
-                .output(&output)
-                .namespace("no_blur"),
-            move || menu_layer(desk),
-        );
+        let open = menu_open.get();
+        menu.set_input_region(if open {
+            InputRegion::Full
+        } else {
+            InputRegion::Empty
+        });
+        menu.set_keyboard(if open {
+            Keyboard::Exclusive
+        } else {
+            Keyboard::None
+        });
     });
+    // A press on the bar, which the menu's layer leaves out, closes it too.
+    let screen = output.name.clone();
+    catcher::claim(
+        move |on| on == screen && menu_open.get(),
+        Reach::Screen,
+        move || desk.close_menu(),
+    );
+}
+
+/// Where a menu `size` asked for at `point` goes in a work area `area`, all in logical pixels:
+/// below and to the right of the point, to its left when it has no room on the right, above it
+/// when it has no room below, then kept inside the area.
+fn menu_place(point: (f32, f32), size: (f32, f32), area: (f32, f32)) -> (f32, f32) {
+    let ((x, y), (w, h)) = (point, size);
+    let x = if x + w > area.0 && x - w >= 0.0 {
+        x - w
+    } else {
+        x
+    };
+    let y = if y + h > area.1 && y - h >= 0.0 {
+        y - h
+    } else {
+        y
+    };
+    (x.min(area.0 - w).max(0.0), y.min(area.1 - h).max(0.0))
 }
 
 /// The main screen: the one `primary_screen` (else `SHOJIWM_DESKTOP_PRIMARY_SCREEN`) names, when it
@@ -150,8 +189,33 @@ fn view(desk: Desk) -> Div {
 /// The layer of the desktop's menu: the menu where the pointer was pressed. A press outside of
 /// it closes it.
 fn menu_layer(desk: Desk) -> Div {
+    // The layer's size: the work area. The desktop's point is moved by the bar's room above.
+    let work = signal((0.0f32, 0.0f32));
+    let size = signal(None::<(f32, f32)>);
+    let at = signal(None::<RectI>);
+    let root = node_ref();
+    effect(move || {
+        let Some(point) = desk.menu.with(|m| m.as_ref().map(|m| m.point)) else {
+            // The next menu measures itself again.
+            size.set_if_changed(None);
+            at.set_if_changed(None);
+            return;
+        };
+        let (width, height) = work.get();
+        let above = desk.area.get().1 - height;
+        let above = if bar_at_top() { above.max(0.0) } else { 0.0 };
+        let point = (point.0, point.1 - above);
+        let (x, y) = match size.get() {
+            Some(size) => menu_place(point, size, (width, height)),
+            None => point,
+        };
+        // The anchor in window pixels, one pixel high, just above the menu's top.
+        let scale = window_scale().as_f32();
+        let (px, py) = ((x * scale).round() as i32, (y * scale).round() as i32);
+        at.set_if_changed(Some(RectI::new(px, py - 1, 1, 1)));
+    });
     // The menu has no grab (`PopupKind::Bubble`): a press anywhere else on this layer, which
-    // covers the screen, closes it. The backdrop stands beside the menu, not around it, so a
+    // covers the work area, closes it. The backdrop stands beside the menu, not around it, so a
     // press in the menu does not reach it.
     let backdrop = div()
         .absolute()
@@ -161,15 +225,58 @@ fn menu_layer(desk: Desk) -> Div {
     div()
         .size_full()
         .relative()
+        .on_resized(move |w, h| work.set_if_changed((w, h)))
+        // The layer has the keyboard while a menu is open, and holds the focus for Escape.
+        .focusable()
+        .node_ref(root)
+        .on_key_down(move |e| {
+            if e.key == Key::Named(NamedKey::Escape) {
+                desk.close_menu();
+                e.prevent_default();
+            }
+        })
         .child(backdrop)
-        .child(popup_menu(
-            move || desk.menu.with(Option::is_some),
+        .child(popup_menu_sized(
+            move || desk.menu.with(Option::is_some) && at.with(Option::is_some),
             move || desk.close_menu(),
             // Inside this layer, which takes every press around the menu: no grab, which the layer
             // could not make anyway, never having had a press of its own.
-            MenuOptions::new()
-                .at(desk.menu_rect)
-                .kind(PopupKind::Bubble),
+            MenuOptions::new().at(at).kind(PopupKind::Bubble),
             move || desk.menu_lines(),
+            move |w, h| {
+                size.set_if_changed(Some((w, h)));
+                // The menu takes the focus as it opens, and a bubble has no key handling of its
+                // own: the layer takes it back once the menu is laid out, which is after that.
+                root.focus();
+            },
         ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::menu_place;
+
+    #[test]
+    fn a_menu_opens_below_and_right_of_the_pointer_when_it_fits() {
+        assert_eq!(
+            menu_place((100.0, 100.0), (200.0, 300.0), (1920.0, 1040.0)),
+            (100.0, 100.0)
+        );
+    }
+
+    #[test]
+    fn a_menu_without_room_opens_left_of_and_above_the_pointer() {
+        assert_eq!(
+            menu_place((1900.0, 1000.0), (200.0, 300.0), (1920.0, 1040.0)),
+            (1700.0, 700.0)
+        );
+    }
+
+    #[test]
+    fn a_menu_with_room_on_no_side_stays_inside_the_work_area() {
+        assert_eq!(
+            menu_place((150.0, 200.0), (200.0, 300.0), (300.0, 400.0)),
+            (100.0, 100.0)
+        );
+    }
 }

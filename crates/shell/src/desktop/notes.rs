@@ -14,6 +14,7 @@ use super::primary_output_name;
 use crate::background::{off_thread_in, watch_folder};
 use crate::paths::state_dir;
 use crate::theme::corner;
+use crate::ui::glyph;
 use crate::ui::{MenuLine, cp_button, font, vertical_gradient};
 use anti_webui::prelude::*;
 use anti_webui::shell::prelude::*;
@@ -1260,9 +1261,21 @@ fn move_to_screen(id: &str, target: &Screen) {
     });
 }
 
-/// A note is being typed in. Reading it tracks it.
-pub fn editing() -> bool {
-    store().editing.with(|e| !e.is_empty())
+/// A note shown on `screen` is being typed in. Reading it tracks it.
+pub fn editing_on(screen: &str) -> bool {
+    let s = store();
+    let id = s.editing.get();
+    if id.is_empty() {
+        return false;
+    }
+    let Some(saved) = s
+        .notes
+        .with(|n| n.iter().find(|n| n.id == id).map(|n| n.screen.clone()))
+    else {
+        return false;
+    };
+    let connected: Vec<String> = outputs().into_iter().map(|o| o.name).collect();
+    home(&saved, &connected, &primary_output_name()) == screen
 }
 
 /// The pointer left the desktop: no note keeps the keyboard, and what was typed is written.
@@ -1685,7 +1698,7 @@ fn note_view(note: Note, desk: Desk) -> Div {
             }
             GrabPhase::Cancel => size.set(sized_from.get()),
         })
-        .child("\u{25E2}");
+        .child(glyph::grip(9.0));
 
     let asking = {
         let id = id.clone();

@@ -16,6 +16,7 @@ pub mod state;
 
 use crate::paths::asset;
 use crate::theme::{field_radius, scheme, theme};
+use crate::ui::glyph::{self, Direction};
 use crate::ui::{
     aero_scroll, cp_link, cp_link_tinted, font, section_title_with, vertical_gradient,
 };
@@ -132,13 +133,33 @@ pub fn note(label: impl Into<String>) -> Div {
 
 /// [`note`], with text that can change.
 pub fn note_text(label: impl IntoTextSource) -> Div {
+    note_box().child(text(label))
+}
+
+/// A box in the look of [`note_text`], for what is more than one text.
+pub fn note_box() -> Div {
+    div().dyn_style(|s| {
+        s.font_family(font())
+            .text_size(theme().font_size)
+            .text_color(scheme().text_muted)
+    })
+}
+
+/// The steps of a path split by arrows: "category ▸ page", with one arrow first too when
+/// `lead` is set. The arrows are shapes in the colour of the text (see `ui::glyph`).
+pub fn path_steps(steps: &[&str], lead: bool) -> Div {
+    let views = steps.iter().enumerate().flat_map(|(i, step)| {
+        let arrow = (lead || i > 0).then(|| glyph::arrow(Direction::Right, 7.0).into_view());
+        arrow
+            .into_iter()
+            .chain(std::iter::once(text(step.to_string()).into_view()))
+    });
     div()
-        .dyn_style(|s| {
-            s.font_family(font())
-                .text_size(theme().font_size)
-                .text_color(scheme().text_muted)
-        })
-        .child(text(label))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(6.0)
+        .children(views.collect::<Vec<_>>())
 }
 
 // ----- the window ----------------------------------------------------------------------------
@@ -300,7 +321,7 @@ fn field_box() -> Div {
         .overflow_clip()
 }
 
-/// The path: Control Panel ▸ category ▸ page.
+/// The path: Control Panel, an arrow, the category, an arrow, the page.
 fn path_box() -> Div {
     field_box()
         .flex_1()
@@ -330,9 +351,9 @@ fn path_box() -> Div {
             div()
                 .flex_none()
                 .dyn_style(|s| if on_home() { s.hidden() } else { s })
-                .child(text(|| {
+                .child(dyn_view(|| {
                     let page = state::page_info(&state::page());
-                    format!("▸  {}  ▸  {}", page.category, page.title)
+                    path_steps(&[page.category, page.title], true)
                 })),
         )
 }

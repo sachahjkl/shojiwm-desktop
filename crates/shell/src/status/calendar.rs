@@ -14,6 +14,7 @@ use super::{
 use crate::paths::asset;
 use crate::settings::settings;
 use crate::theme::{Align, away_from_bar, corner, item_radius, scheme, theme};
+use crate::ui::glyph::{self, Direction};
 use crate::ui::{
     MenuLine, bar_menu_options, clock_font, font, popup_frame, popup_menu, shell_tooltip,
 };
@@ -287,7 +288,7 @@ fn calendar() -> Div {
         .items_center()
         .justify_between()
         .h(26.0)
-        .child(arrow("\u{25C2}", move || shown.update(|m| *m -= 1)))
+        .child(arrow(Direction::Left, move || shown.update(|m| *m -= 1)))
         .child(
             body_text(
                 move || {
@@ -299,7 +300,7 @@ fn calendar() -> Div {
             .font_weight(FontWeight::BOLD)
             .dyn_style(|s| s.text_size(theme().font_size + 1.0)),
         )
-        .child(arrow("\u{25B8}", move || shown.update(|m| *m += 1)));
+        .child(arrow(Direction::Right, move || shown.update(|m| *m += 1)));
     let weekdays = dyn_view(move || {
         let l = locale();
         div().flex().flex_row().children(
@@ -379,7 +380,7 @@ fn calendar() -> Div {
 }
 
 /// A month arrow of the calendar.
-fn arrow(glyph: &'static str, on_click: impl Fn() + 'static) -> Div {
+fn arrow(way: Direction, on_click: impl Fn() + 'static) -> Div {
     let ui = Interaction::new();
     div()
         .flex()
@@ -403,7 +404,7 @@ fn arrow(glyph: &'static str, on_click: impl Fn() + 'static) -> Div {
                 s.bg(Color::TRANSPARENT).border_color(Color::TRANSPARENT)
             }
         })
-        .child(glyph)
+        .child(glyph::arrow(way, 8.0))
 }
 
 /// A day of the grid: today framed; a day of the month around turns to it when clicked.

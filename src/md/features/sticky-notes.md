@@ -44,7 +44,8 @@ were put, on the screen they were put on, through a restart of the shell or of t
   the screen that holds the most of it (if none holds any, the nearest), its place turned into
   that screen's coordinates through the outputs' logical positions, then kept inside that screen.
   The menu's "Move to screen" does the same at once, at the same place on the other screen.
-- **The menu of a note** opens in the desktop's menu layer, as the desktop's own menu: Cut,
+- **The menu of a note** opens in the desktop's menu layer (`features/desktop-menu.md`), as the
+  desktop's own menu: Cut,
   Copy, Paste, Select all, the six colours of Windows 7 (Blue, Green, Pink, Purple, White,
   Yellow; Yellow for a new note and for a note saved without one), "Move to screen", "New note",
   "Delete note". The store keeps a handle per note to reach its editor (`EditorRef` and the
@@ -84,6 +85,11 @@ were put, on the screen they were put on, through a restart of the shell or of t
   outside does not change the note; the store takes the file's text as `known`, so the next
   writing replaces it with the editor's text. Otherwise the file wins: the note takes its text,
   and a draft of it is dropped, since it would write the older text back.
+- **Only the desktop of the screen that shows the edited note asks for the keyboard**
+  (`editing_on`). Each screen has its own desktop layer; when all of them asked for the
+  exclusive keyboard while a note was edited, the compositor gave it to one of them, which could
+  be another screen's, and the typing was lost. An icon's rename holds the keyboard on its own
+  desktop only, in the same way.
 - **Losing the keyboard ends the typing.** The editor's blur clears `editing` and writes the
   draft; a press on the empty desktop or an icon also clears it, as the note can be on another
   screen's layer, which that press does not blur. Before, `editing` stayed set after a click on

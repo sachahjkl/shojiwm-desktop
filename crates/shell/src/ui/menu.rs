@@ -6,6 +6,7 @@
 //! outside), with the look of the theme: a pale band with a thin frame under the pointer.
 
 use super::frame::popup_frame;
+use super::glyph::{self, Direction};
 use super::icon::icon_box;
 use super::{font, heading_font, ink_asset, text_fn};
 use crate::settings::{motion, settings};
@@ -19,6 +20,8 @@ const GUTTER: f32 = 16.0;
 const SEPARATOR_HEIGHT: f32 = 7.0;
 /// The room kept at the end of a line for the arrow of a submenu.
 const ARROW_ROOM: f32 = 12.0;
+/// The side of the square of an arrow.
+const ARROW_SIZE: f32 = 8.0;
 /// How dim a line that cannot be chosen is.
 const DISABLED_OPACITY: f32 = 0.45;
 
@@ -156,6 +159,25 @@ pub fn popup_menu(
     })
 }
 
+/// [`popup_menu`] that tells `on_size` the logical size of the menu (not of its submenus) each
+/// time it changes, for a caller that places the menu itself.
+pub fn popup_menu_sized(
+    open: impl Fn() -> bool + 'static,
+    on_close: impl Fn() + 'static,
+    options: MenuOptions,
+    lines: impl Fn() -> Vec<MenuLine> + 'static,
+    on_size: impl Fn(f32, f32) + 'static,
+) -> Show {
+    let on_size: Rc<dyn Fn(f32, f32)> = Rc::new(on_size);
+    menu_with(open, on_close, options, move |state| {
+        let shown = fade_in(state);
+        move || {
+            let on_size = on_size.clone();
+            menu_surface(state, Rc::new(lines()), shown).on_resized(move |w, h| on_size(w, h))
+        }
+    })
+}
+
 /// Where a menu of something on the bar hangs: from `anchor`, away from the bar, with the
 /// theme's gap. As the theme is when it is called.
 pub fn bar_menu_options(anchor: NodeRef) -> MenuOptions {
@@ -278,11 +300,12 @@ fn line_row(state: MenuState, i: usize, line: &MenuLine, gutter: bool, choosable
                 .w(GUTTER)
                 .flex()
                 .justify_center()
+                .items_center()
                 .dyn_style(|s| s.text_size(theme().font_size_small))
-                .child(match mark {
-                    Mark::Check(true) => "\u{2714}",
-                    Mark::Radio(true) => "\u{25CF}",
-                    _ => "",
+                .children(match mark {
+                    Mark::Check(true) => Some(glyph::tick(9.0).into_view()),
+                    Mark::Radio(true) => Some(text("\u{25CF}").into_view()),
+                    _ => None,
                 }),
         )
     } else {
@@ -372,7 +395,7 @@ fn line_row(state: MenuState, i: usize, line: &MenuLine, gutter: bool, choosable
                         .text_color(scheme().text)
                         .opacity(if enabled { 1.0 } else { DISABLED_OPACITY })
                 })
-                .child("\u{25B8}"),
+                .child(glyph::arrow(Direction::Right, ARROW_SIZE)),
         )
     } else {
         row
@@ -472,6 +495,9 @@ pub struct RowLook {
     pub heading: bool,
     /// The program has a jump list: an arrow at the end.
     pub arrow: bool,
+    /// An arrow beside the name: before it when it points left ("Back"), after it otherwise
+    /// ("All Programs").
+    pub name_arrow: Option<Direction>,
     /// Extra room at the start, for the programs inside a folder.
     pub indent: f32,
     /// On the places pane: the label in `places_text`.
@@ -557,8 +583,15 @@ pub fn menu_row(
     let words = text_fn(label);
     let (bold, places) = (look.bold, look.places);
     let marks = look.marks.clone();
+    let arrow_before = look.name_arrow.filter(|d| *d == Direction::Left);
+    let arrow_after = look.name_arrow.filter(|d| *d != Direction::Left);
     let name = div()
         .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(6.0)
+        .children(arrow_before.map(|d| glyph::arrow(d, ARROW_SIZE)))
         .dyn_style(move |s| {
             let t = theme();
             let c = scheme();
@@ -589,7 +622,8 @@ pub fn menu_row(
                 now
             })
             .into_view()
-        }));
+        }))
+        .children(arrow_after.map(|d| glyph::arrow(d, ARROW_SIZE)));
     // The name keeps its width: only a name wider than the row alone is clipped.
     let label = div()
         .flex_1()
@@ -642,7 +676,7 @@ pub fn menu_row(
                     s.text_size(theme().font_size)
                         .text_color(scheme().text_muted)
                 })
-                .child("\u{25B8}"),
+                .child(glyph::arrow(Direction::Right, ARROW_SIZE)),
         )
     } else {
         row

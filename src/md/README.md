@@ -55,6 +55,9 @@ A desktop in two looks (Kernel, the default, and Aero, Windows 7's) on the Shoji
 
 - [features/click-catcher.md](features/click-catcher.md): the one layer per screen that closes
   the Start menu, the launcher and the popover of hidden icons on a press outside them.
+- [features/desktop-menu.md](features/desktop-menu.md): the right-click menu of the desktop,
+  of an icon and of a note: one layer per screen kept mapped, inside the work area, placed and
+  flipped by the shell, closed by a press outside or Escape.
 - [features/program-search.md](features/program-search.md): what the launcher and the Start
   menu's search find (names first, then the other fields of a program, every typed word needed),
   the description on each program row and the tooltip of its `.desktop` details.

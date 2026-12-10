@@ -11,6 +11,7 @@ use super::{
 };
 use crate::paths::asset;
 use crate::theme::{Align, away_from_bar, field_radius, scheme, theme};
+use crate::ui::glyph;
 use crate::ui::{
     MenuLine, aero_scroll, bar_menu_options, cp_button, font, ink_asset, popup_frame, popup_menu,
     section_title, shell_tooltip,
@@ -421,7 +422,7 @@ fn network_row(state: PanelState, ssid: String) -> Div {
             )
             .flex_1(),
         )
-        .child(text("\u{1F512}").text_size(10.0).dyn_style(move |s| {
+        .child(glyph::lock(10.0).dyn_style(move |s| {
             let s = s.text_color(scheme().text_muted);
             if found.with(|ap| ap.as_ref().is_some_and(secure)) {
                 s

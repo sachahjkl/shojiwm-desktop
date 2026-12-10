@@ -8,6 +8,7 @@
 use super::gradient::vertical_gradient;
 use super::{dark_look, font, ink_asset, label_text, lighter};
 use crate::theme::{button_radius, corner, field_radius, is_kernel, scheme, theme};
+use crate::ui::glyph;
 use anti_webui::prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -182,16 +183,14 @@ fn choice_row(indicator: Div, label: impl IntoTextSource) -> Div {
 pub fn cp_check(label: impl IntoTextSource, checked: impl Into<Binding<bool>>) -> Div {
     checkbox_with(checked, move |s| {
         let hovered = move || s.hovered();
-        let tick = text(move || if s.checked() { "\u{2714}" } else { "" })
-            .text_size(11.0)
-            .line_height(LineHeight::Relative(1.0))
-            .dyn_style(move |st| {
-                st.text_color(if s.hovered() || !dark_look() {
-                    TICK_ON_LIGHT
-                } else {
-                    TICK_ON_DARK
-                })
+        let tick = glyph::tick(10.0).dyn_style(move |st| {
+            let st = st.text_color(if s.hovered() || !dark_look() {
+                TICK_ON_LIGHT
+            } else {
+                TICK_ON_DARK
             });
+            if s.checked() { st } else { st.hidden() }
+        });
         choice_row(choice_box(false, hovered).child(tick), label)
     })
 }

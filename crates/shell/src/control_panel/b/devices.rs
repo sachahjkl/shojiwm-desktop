@@ -4,6 +4,7 @@
 use super::common::{icon_or, output_of, page_column};
 use crate::control_panel::{heading, note, sub_heading};
 use crate::theme::{scheme, theme};
+use crate::ui::glyph;
 use crate::ui::{font, shell_icon};
 use anti_webui::prelude::*;
 use anti_webui::shell::prelude::*;
@@ -203,11 +204,7 @@ fn tile(label: String, detail: String, icon: String, marked: bool) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .child(
-            text("\u{2714}")
-                .text_size(11.0)
-                .text_color(DEFAULT_TICK_INK),
-        );
+        .child(glyph::tick(10.0).text_color(DEFAULT_TICK_INK));
     let mut icon_room = div()
         .relative()
         .w_full()

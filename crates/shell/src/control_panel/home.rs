@@ -2,7 +2,7 @@
 //! of search results that replaces it while something is typed in the search box.
 
 use super::state::{self, FoundTask};
-use super::{heading, heading_text, note_text};
+use super::{heading, heading_text, note_box, path_steps};
 use crate::paths::asset;
 use crate::theme::{scheme, theme};
 use crate::ui::{cp_link, cp_link_marked, cp_link_tinted};
@@ -205,7 +205,7 @@ pub fn search_page() -> Div {
                     .child(cp_link_marked(task.text, &found.marks, true, move || {
                         state::go(task.page)
                     }))
-                    .child(note_text(format!("{}  ▸  {}", page.category, page.title)))
+                    .child(note_box().child(path_steps(&[page.category, page.title], false)))
             },
         ))
 }

@@ -7,6 +7,7 @@ use super::search::open_file;
 use super::{close, power, row_height};
 use crate::settings::{home, settings};
 use crate::theme::{corner, item_radius, menu_tile_overhang, scheme, theme};
+use crate::ui::glyph::{self, Direction};
 use crate::ui::{MenuLine, RowLook, font, menu_row, popup_menu, vertical_gradient};
 use anti_webui::prelude::*;
 use std::cell::Cell;
@@ -276,7 +277,7 @@ fn place_line(
                 s.text_size(theme().font_size)
                     .text_color(scheme().places_text)
             })
-            .child("\u{25B8}"),
+            .child(glyph::arrow(Direction::Right, 8.0)),
     )
 }
 

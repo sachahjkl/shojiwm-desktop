@@ -5,6 +5,7 @@ use super::common::{muted_small, page_column};
 use crate::control_panel::{heading, note, sub_heading};
 use crate::sound::Page;
 use crate::theme::{item_radius, scheme, theme};
+use crate::ui::glyph;
 use crate::ui::{cp_button, cp_link, font, ink_asset};
 use anti_webui::prelude::*;
 use anti_webui::shell::prelude::*;
@@ -75,7 +76,9 @@ fn device_row(device: AudioDevice, playback: bool) -> Div {
             .object_fit(ObjectFit::Contain)
             .into_view()
     } else {
-        text("\u{1f399}").text_size(22.0).into_view()
+        glyph::microphone(24.0)
+            .dyn_style(|s| s.text_color(scheme().text_muted))
+            .into_view()
     };
     let name = if device.description.is_empty() {
         device.name.clone()

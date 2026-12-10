@@ -4,6 +4,7 @@
 use super::close;
 pub use crate::power::{POWER_ACTIONS, power_action, power_button_action, run_power};
 use crate::theme::{button_radius, corner, theme};
+use crate::ui::glyph::{self, Direction};
 use crate::ui::{MenuLine, font, popup_menu, vertical_gradient};
 use anti_webui::prelude::*;
 
@@ -176,7 +177,7 @@ pub(super) fn power_button() -> Div {
             .relative()
             .text_size(7.0)
             .text_color(ARROW)
-            .child("\u{25B6}"),
+            .child(glyph::arrow(Direction::Right, 7.0)),
     )
     .child(power_menu(menu_open, arrow_anchor));
     div()

@@ -23,6 +23,7 @@ use crate::settings::{motion, settings};
 use crate::theme::{
     corner, field_radius, menu_radius, menu_tile_overhang, parse_hex, popup_radius, scheme, theme,
 };
+use crate::ui::glyph::Direction;
 use crate::ui::{RowLook, aero_scroll, font, menu_row, vertical_gradient, with_context_menu};
 use anti_webui::prelude::*;
 use anti_webui::shell::prelude::*;
@@ -213,6 +214,7 @@ fn programs(menu: Menu) -> Div {
         .child(home)
         .child(all)
         .child(results);
+    let on_all = memo(move || page.get() == Page::All);
     let all_programs = show(
         move || !searching.get(),
         move || {
@@ -232,18 +234,19 @@ fn programs(menu: Menu) -> Div {
                         .h(1.0)
                         .dyn_style(|s| s.bg(scheme().menu_divider)),
                 )
-                .child(
+                // Rebuilt when the page changes: the arrow changes side with the label.
+                .child(dyn_view(move || {
+                    let (label, arrow) = if on_all.get() {
+                        ("Back", Direction::Left)
+                    } else {
+                        ("All Programs", Direction::Right)
+                    };
                     menu_row(
                         "",
-                        move || {
-                            if page.get() == Page::All {
-                                "\u{25C2}  Back".to_owned()
-                            } else {
-                                "All Programs  \u{25B8}".to_owned()
-                            }
-                        },
+                        label,
                         RowLook {
                             bold: true,
+                            name_arrow: Some(arrow),
                             ..Default::default()
                         },
                         || false,
@@ -257,8 +260,8 @@ fn programs(menu: Menu) -> Div {
                             }
                         });
                         open_folder.set(String::new());
-                    }),
-                )
+                    })
+                }))
         },
     );
     div()

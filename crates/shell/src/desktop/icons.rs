@@ -261,9 +261,8 @@ pub struct Desk {
     /// The icon being renamed, or "", and the name in its field.
     pub rename_key: Signal<String>,
     pub rename_text: Signal<String>,
-    /// The open menu, and the rectangle it hangs from (window physical pixels).
+    /// The open menu.
     pub menu: Signal<Option<MenuAt>>,
-    pub menu_rect: Signal<Option<RectI>>,
     /// The Recycle Bin or folder a drag would drop into: it lights up as a picked icon does.
     pub drop_key: Signal<String>,
     /// Where a drag over the empty desktop would put its first icon.
@@ -354,7 +353,6 @@ impl Desk {
             rename_key: signal(String::new()),
             rename_text: signal(String::new()),
             menu: signal(None),
-            menu_rect: signal(None),
             drop_key: signal(String::new()),
             landing: signal(None),
             band: signal(None),
@@ -681,15 +679,11 @@ impl Desk {
 
     fn open_menu_for(&self, position: PointF, item: Option<String>, note: Option<String>) {
         let scale = untrack(|| window_scale().as_f32());
-        let rect = RectI::new(position.x as i32, position.y as i32, 1, 1);
-        batch(|| {
-            self.menu_rect.set(Some(rect));
-            self.menu.set(Some(MenuAt {
-                point: (position.x / scale, position.y / scale),
-                item,
-                note,
-            }));
-        });
+        self.menu.set(Some(MenuAt {
+            point: (position.x / scale, position.y / scale),
+            item,
+            note,
+        }));
     }
 
     pub fn close_menu(&self) {

@@ -1,12 +1,13 @@
 //! The pieces every surface of the shell shares, in the look of the theme in use: the popup
 //! frame and the tooltip, the popup menus and the Start menu's rows, the section titles, the
-//! icons, the scroll bar, and the controls of the Control Panel and the dialogs.
+//! icons, the marks drawn as shapes (`glyph`), the scroll bar, and the controls of the Control Panel and the dialogs.
 //!
 //! Each piece reads the theme in reactive closures, so it follows a change of theme at once.
 //! Each returns a plain builder (`Div`, `Text` or `Show`) that the caller can style further.
 
 mod controls;
 mod frame;
+pub mod glyph;
 mod gradient;
 mod icon;
 mod menu;
@@ -25,7 +26,8 @@ pub use icon::shell_icon;
 #[allow(unused_imports)]
 pub use icon::resolved_icon;
 pub use menu::{
-    MenuLine, RowLook, bar_menu_options, marked_text, menu_row, popup_menu, with_context_menu,
+    MenuLine, RowLook, bar_menu_options, marked_text, menu_row, popup_menu, popup_menu_sized,
+    with_context_menu,
 };
 pub use scroll::aero_scroll;
 pub use text::{label_text, section_title, section_title_with, shadow_text, soft_shadowed};

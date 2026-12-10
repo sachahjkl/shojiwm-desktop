@@ -24,6 +24,7 @@ use crate::lock::{
 };
 use crate::paths::{asset, state_dir};
 use crate::theme::{corner, theme};
+use crate::ui::glyph::{self, Direction};
 use crate::ui::shadow_text;
 use anti_webui::prelude::*;
 use anti_webui::shell::prelude::*;
@@ -418,11 +419,7 @@ fn session_picker(greeter: Greeter) -> Div {
                     .dyn_style(|s| s.text_size(theme().font_size + 1.0)),
                 )
                 // The arrow, pointing up to the list.
-                .child(
-                    text("\u{25B4}")
-                        .text_color(Color::WHITE)
-                        .dyn_style(|s| s.text_size(theme().font_size)),
-                ),
+                .child(glyph::arrow(Direction::Up, 8.0).text_color(Color::WHITE)),
         )
 }
 

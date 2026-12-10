@@ -10,6 +10,7 @@ use crate::control_panel::{heading, note, sub_heading};
 use crate::paths::asset;
 use crate::status::ERROR_RED;
 use crate::theme::{item_radius, scheme, theme};
+use crate::ui::glyph;
 use crate::ui::{cp_button, cp_check, cp_link, font};
 use anti_webui::prelude::*;
 use anti_webui::shell::prelude::*;
@@ -292,11 +293,14 @@ fn map_line(whole: impl Fn() -> bool + Copy + 'static) -> Div {
                 .items_center()
                 .justify_center()
                 .dyn_style(move |s| s.bg(if whole() { OPEN_GREEN } else { CUT_RED }))
-                .child(
-                    text(move || if whole() { "\u{2714}" } else { "\u{2715}" })
-                        .text_size(11.0)
-                        .text_color(Color::WHITE),
-                ),
+                .text_color(Color::WHITE)
+                .child(dyn_view(move || {
+                    if whole() {
+                        glyph::tick(10.0)
+                    } else {
+                        glyph::cross(10.0)
+                    }
+                })),
         )
         .child(half().dyn_style(move |s| {
             s.bg(if whole() {

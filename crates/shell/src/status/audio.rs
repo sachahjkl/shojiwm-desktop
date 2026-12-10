@@ -8,6 +8,7 @@ use super::{
 };
 use crate::paths::asset;
 use crate::theme::{Align, away_from_bar, scheme, theme};
+use crate::ui::glyph::{self, Direction};
 use crate::ui::{
     MenuLine, VolumeControl, bar_menu_options, font, ink_asset, mute_button, popup_frame,
     popup_menu, shell_tooltip, volume_slider, wheel_steps,
@@ -260,13 +261,20 @@ fn device_line() -> Div {
             };
             if lit { s.underline() } else { s }
         })
-        .child(text(move || {
-            let arrow = match (several.get(), devices_open.get()) {
-                (false, _) => "",
-                (true, true) => "  \u{25B4}",
-                (true, false) => "  \u{25BE}",
-            };
-            format!("{}{arrow}", device_name())
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(6.0)
+        .child(text(device_name))
+        .child(dyn_view(move || {
+            several.get().then(|| {
+                let way = if devices_open.get() {
+                    Direction::Up
+                } else {
+                    Direction::Down
+                };
+                glyph::arrow(way, 8.0)
+            })
         }))
 }
 
