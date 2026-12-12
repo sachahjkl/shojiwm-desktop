@@ -64,7 +64,33 @@ function parseRules(rules: string): DisplayConfigDraft {
 
 const RULES = COMPOSITOR.env.get("SHOJIWM_DESKTOP_OUTPUTS");
 const base: DisplayConfigDraft = RULES ? parseRules(RULES) : {};
-let choices: Record<string, DisplayChoice> = {};
+type Layout = Record<string, DisplayChoice>;
+let choices: Layout = {};
+let manual: Layout | undefined;
+let profiles: Record<string, Layout> = {};
+let lastConnectors = "";
+
+function matchingProfile(
+  connected: OutputInfo[],
+  key: string,
+): Layout | undefined {
+  const profile = profiles[key];
+  if (!profile || Object.keys(profile).length !== connected.length) return;
+  for (const output of connected) {
+    const choice = profile[output.name];
+    if (!choice || choice.x === undefined || choice.y === undefined) return;
+    if (
+      !output.availableModes.some(
+        (mode) =>
+          mode.width === choice.width &&
+          mode.height === choice.height &&
+          Math.round(mode.refreshRate) === choice.refreshRate,
+      )
+    )
+      return;
+  }
+  return profile;
+}
 
 function layout(connected: OutputInfo[]): DisplayConfigDraft {
   const names = Object.keys(choices);
@@ -138,6 +164,11 @@ function connectors(outputs: OutputInfo[]): string {
 }
 
 COMPOSITOR.output.configure(({ connected }) => {
+  const key = connectors(connected);
+  if (key !== lastConnectors) {
+    lastConnectors = key;
+    choices = matchingProfile(connected, key) ?? manual ?? {};
+  }
   if (!projection) return layout(connected);
   if (projection.connectors !== connectors(connected)) {
     projection = null;
@@ -192,8 +223,7 @@ export function project(params: unknown): boolean {
   return true;
 }
 
-/** Apply the Control Panel's choices; an empty object goes back to the rules. */
-export function setDisplayChoices(next: Record<string, DisplayChoice>): void {
+function cleanLayout(next: Layout): Layout {
   const clean: Record<string, DisplayChoice> = {};
   for (const [name, choice] of Object.entries(next ?? {})) {
     const width = Number(choice?.width);
@@ -212,6 +242,21 @@ export function setDisplayChoices(next: Record<string, DisplayChoice>): void {
       };
     }
   }
+  return clean;
+}
+
+export function setDisplayChoices(next: Layout, saved?: unknown): void {
+  profiles = {};
+  if (saved && typeof saved === "object") {
+    for (const [key, profile] of Object.entries(saved)) {
+      if (profile && typeof profile === "object")
+        profiles[key] = cleanLayout(profile);
+    }
+  }
+  const clean = cleanLayout(next);
+  if (JSON.stringify(manual) === JSON.stringify(clean)) return;
+  if (!manual) lastConnectors = "";
+  manual = clean;
   choices = clean;
   projection = null;
   previous = undefined;

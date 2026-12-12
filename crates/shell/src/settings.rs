@@ -77,6 +77,7 @@ pub struct Settings {
     /// Mode and scale per screen, by connector: `{ "DP-2": { width, height, refreshRate, scale } }`.
     pub display_choices: Map<String, Value>,
     pub display_profiles: Map<String, Value>,
+    pub auto_profiles: bool,
     pub projection_shortcut: bool,
     pub extra_clocks: Vec<ExtraClock>,
     pub show_cpu_meter: bool,
@@ -176,6 +177,7 @@ impl Default for Settings {
             animation_speed: 1.0,
             display_choices: Map::new(),
             display_profiles: Map::new(),
+            auto_profiles: false,
             projection_shortcut: true,
             extra_clocks: Vec::new(),
             show_cpu_meter: true,
@@ -268,6 +270,7 @@ const KEYS: &[&str] = &[
     "animationSpeed",
     "displayChoices",
     "displayProfiles",
+    "autoProfiles",
     "projectionShortcut",
     "extraClocks",
     "showCpuMeter",
@@ -384,6 +387,7 @@ impl Settings {
         set!(animation_speed, f("animationSpeed"));
         set!(display_choices, m("displayChoices"));
         set!(display_profiles, m("displayProfiles"));
+        set!(auto_profiles, b("autoProfiles"));
         set!(projection_shortcut, b("projectionShortcut"));
         if let Some(list) = obj.get("extraClocks").and_then(Value::as_array) {
             s.extra_clocks = list
@@ -483,6 +487,7 @@ impl Settings {
             "animationSpeed": self.animation_speed,
             "displayChoices": self.display_choices,
             "displayProfiles": self.display_profiles,
+            "autoProfiles": self.auto_profiles,
             "projectionShortcut": self.projection_shortcut,
             "extraClocks": self.extra_clocks.iter()
                 .map(|c| json!({ "zone": c.zone, "label": c.label }))

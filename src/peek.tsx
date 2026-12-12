@@ -215,14 +215,15 @@ export function createPeek(manager: FloatingWindowManager): Peek {
     return true;
   });
   setting("display", (params) => {
-    const choices =
+    const { choices, profiles } =
       typeof params === "object" && params !== null
-        ? (params as { choices?: unknown }).choices
-        : undefined;
+        ? (params as { choices?: unknown; profiles?: unknown })
+        : {};
     setDisplayChoices(
       typeof choices === "object" && choices !== null
         ? (choices as Record<string, DisplayChoice>)
         : {},
+      profiles,
     );
     return true;
   });

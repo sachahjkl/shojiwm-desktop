@@ -10,6 +10,11 @@ home page shows the categories in two columns when the window is wide enough, el
 
 ## Design
 
+- **Automatic display profiles apply on connection only.** Match all connectors,
+  including disabled outputs, and check every requested mode before applying any.
+  Keep the manual layout separate. A manual adjustment wins until the connector
+  set changes. Saving a profile must not interrupt a temporary projection.
+
 - **Night light follows the same sunset as the theme.** Its switch is separate.
   Compose a warm tint over the final output, including previews and zoom. At zero
   strength return the original composition so direct scanout stays available.

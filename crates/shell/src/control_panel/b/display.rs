@@ -279,7 +279,7 @@ impl Display {
                 .with(|l| l.get(self.rate_index.get()).copied())
                 .unwrap_or(0);
             let scale = SCALES[self.scale_index.get().min(SCALES.len() - 1)];
-            let mut choices = settings().with(|s| s.display_choices.clone());
+            let mut choices = self.current_layout();
             choices.insert(
                 screen.name,
                 json!({ "width": width, "height": height, "refreshRate": rate, "scale": scale }),
@@ -288,10 +288,36 @@ impl Display {
         });
     }
 
+    fn snapshot(self) -> Map<String, Value> {
+        self.screens.with_untracked(|list| {
+            list.iter()
+                .map(|s| {
+                    (
+                        s.name.clone(),
+                        json!({
+                            "width": s.width, "height": s.height, "refreshRate": s.refresh_rate,
+                            "scale": s.scale, "x": s.x, "y": s.y
+                        }),
+                    )
+                })
+                .collect()
+        })
+    }
+
+    fn current_layout(self) -> Map<String, Value> {
+        settings().with_untracked(|s| {
+            if s.auto_profiles {
+                self.snapshot()
+            } else {
+                s.display_choices.clone()
+            }
+        })
+    }
+
     /// Applies new choices for every screen, and waits for them to be kept.
     fn change_to(self, choices: Map<String, Value>) {
         if !untrack(|| self.confirming()) {
-            let now = settings().with_untracked(|s| s.display_choices.clone());
+            let now = self.current_layout();
             self.previous.set(Some(Previous::Layout(now)));
         }
         change(|s| s.display_choices = choices);
@@ -467,20 +493,13 @@ fn profile_key(screens: &[Screen]) -> String {
 fn projection(d: Display) -> Div {
     let key = memo(move || d.screens.with(|list| profile_key(list)));
     let saved = memo(move || settings().with(|s| s.display_profiles.contains_key(&key.get())));
-    let save =
-        move || {
-            let profile: Map<String, Value> =
-                d.screens.with_untracked(|list| {
-                    list.iter().map(|s|(
-            s.name.clone(),json!({"width":s.width,"height":s.height,"refreshRate":s.refresh_rate,
-                "scale":s.scale,"x":s.x,"y":s.y})
-        )).collect()
-                });
-            change(|s| {
-                s.display_profiles
-                    .insert(untrack(|| key.get()), Value::Object(profile));
-            });
-        };
+    let save = move || {
+        let profile = d.snapshot();
+        change(|s| {
+            s.display_profiles
+                .insert(untrack(|| key.get()), Value::Object(profile));
+        });
+    };
     page_column(8.0)
         .child(
             control_row(10.0)
@@ -493,6 +512,13 @@ fn projection(d: Display) -> Div {
                     ),
                 )),
         )
+        .child(cp_check(
+            "Apply matching profiles when displays connect",
+            Binding::new(
+                || settings().with(|s| s.auto_profiles),
+                |on| change(|s| s.auto_profiles = on),
+            ),
+        ))
         .child(
             control_row(8.0)
                 .child(cp_button("Extend", move || d.project("extend")))

@@ -274,8 +274,12 @@ pub fn share_settings() {
         settings().with(|s| json!(s.projection_shortcut))
     });
     share("display", || {
-        let choices = settings().with(|s| s.display_choices.clone());
-        json!({ "choices": choices })
+        settings().with(|s| {
+            json!({
+                "choices": s.display_choices,
+                "profiles": s.auto_profiles.then_some(&s.display_profiles),
+            })
+        })
     });
 }
 
