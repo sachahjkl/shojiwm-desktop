@@ -81,6 +81,11 @@ pub const PAGES: &[Page] = &[
         category: "Hardware and Sound",
     },
     Page {
+        key: "files",
+        title: "Files and Folders",
+        category: "Files and Folders",
+    },
+    Page {
         key: "devices",
         title: "Devices and Printers",
         category: "Hardware and Sound",
@@ -115,6 +120,7 @@ pub const SIDE_PAGES: &[&str] = &[
     "ease",
     "network",
     "bluetooth",
+    "files",
     "devices",
     "sound",
     "defaults",
@@ -141,6 +147,21 @@ pub struct Task {
 
 /// Every task the pages hold: the Control Panel's search box and the Start menu's find them.
 pub const TASKS: &[Task] = &[
+    Task {
+        text: "Preview files with Space",
+        page: "files",
+        words: "quick look images text desktop",
+    },
+    Task {
+        text: "Change how the Recycle Bin opens",
+        page: "files",
+        words: "trash recover restore deleted files",
+    },
+    Task {
+        text: "Search files from the Start menu",
+        page: "files",
+        words: "index folders find home",
+    },
     Task {
         text: "Choose light or dark",
         page: "appearance",

@@ -277,6 +277,7 @@ fn page_view(key: &str) -> View {
         "defaults" => pages_b::default_programs_page().into_view(),
         "sound" => pages_b::sound_page().into_view(),
         "devices" => pages_b::devices_page().into_view(),
+        "files" => pages_a::files_page().into_view(),
         "bluetooth" => crate::status::bluetooth_page().into_view(),
         "network" => pages_b::network_page().into_view(),
         "display" => pages_b::display_page().into_view(),

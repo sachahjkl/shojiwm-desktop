@@ -603,51 +603,81 @@ fn place(
     })
 }
 
-/// Looks for the files with `fd` in the home folder, a moment after the last key, for names that
-/// hold what is typed, and ranks them in the same task. Hidden folders stay out (fd's default).
-/// An answer to an older query is dropped.
+/// Keep one snapshot while the user refines a query. On large home folders a
+/// bounded snapshot alone misses names, so search beyond it with a targeted walk.
+const INDEX_LIMIT: usize = 50_000;
+
+fn names(home: &std::path::Path, pattern: &str, limit: usize) -> Vec<String> {
+    let Ok(out) = std::process::Command::new("fd")
+        .args([
+            "--print0",
+            "--max-results",
+            &limit.to_string(),
+            "--ignore-case",
+            "--",
+        ])
+        .arg(pattern)
+        .arg(home)
+        .output()
+    else {
+        return Vec::new();
+    };
+    out.stdout
+        .split(|b| *b == 0)
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| std::str::from_utf8(s).ok())
+        .map(|s| s.trim_end_matches('/').to_owned())
+        .collect()
+}
+
 fn find_files(typed: Memo<String>, files: Signal<Files>) {
+    use std::sync::{Arc, OnceLock};
     let pending: Rc<Cell<Option<Timeout>>> = Rc::default();
+    let index = std::cell::RefCell::new(Arc::new(OnceLock::new()));
+    let enabled = memo(|| settings().with(|s| s.file_search));
+    let generation = Rc::new(Cell::new(0_u64));
     effect(move || {
         let wanted = typed.get();
+        let ticket = generation.get().wrapping_add(1);
+        generation.set(ticket);
         if let Some(t) = pending.take() {
             t.cancel();
+        }
+        if !enabled.get() || wanted.is_empty() {
+            index.replace(Arc::new(OnceLock::new()));
+            files.set_if_changed(Files::default());
+            return;
         }
         if wanted.chars().count() < FILE_MIN_CHARS {
             return;
         }
-        let Some(home) = home() else {
-            return;
-        };
+        let Some(home) = home() else { return };
+        let snapshot = index.borrow().clone();
+        let latest = generation.clone();
         pending.set(Some(set_timeout(FILE_WAIT, move || {
-            let pattern = wanted.clone();
             task(move || {
-                let out = std::process::Command::new("fd")
-                    .args(["--max-results", &FILE_LIMIT.to_string(), "--ignore-case"])
-                    // Every name with the typed letters in order: `fuzzy` ranks them.
-                    .arg("--")
-                    .arg(fuzzy::file_pattern(&pattern))
-                    .arg(&home)
-                    .output();
-                let paths: Vec<String> = match out {
-                    Ok(out) => String::from_utf8_lossy(&out.stdout)
-                        .lines()
-                        .filter(|l| !l.is_empty())
-                        .map(|l| l.trim_end_matches('/').to_owned())
-                        .collect(),
-                    Err(_) => Vec::new(),
-                };
-                let found = fuzzy::rank(&pattern, paths, |p| file_name(p))
+                let paths = snapshot.get_or_init(|| names(&home, "", INDEX_LIMIT));
+                let mut matches = fuzzy::rank(&wanted, paths, |p| file_name(p));
+                let extra;
+                if paths.len() >= INDEX_LIMIT {
+                    extra = names(&home, &fuzzy::file_pattern(&wanted), 256);
+                    matches.extend(fuzzy::rank(&wanted, &extra, |p| file_name(p)));
+                    matches.sort_by_key(|m| Reverse(m.score));
+                }
+                let mut seen = BTreeSet::new();
+                let found = matches
                     .into_iter()
-                    .map(|m| (Found::File(m.item), m.marks))
+                    .filter(|m| seen.insert(m.item))
+                    .take(FILE_LIMIT)
+                    .map(|m| (Found::File(m.item.clone()), m.marks))
                     .collect();
                 Files {
-                    query: pattern,
+                    query: wanted,
                     found,
                 }
             })
             .then(move |found| {
-                if files.is_alive() && untrack(|| typed.with(|t| *t == found.query)) {
+                if files.is_alive() && latest.get() == ticket {
                     files.set_if_changed(found);
                 }
             });

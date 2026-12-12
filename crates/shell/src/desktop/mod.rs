@@ -13,7 +13,9 @@ mod gadgets;
 mod icons;
 mod notes;
 mod open_with;
+mod preview;
 mod properties;
+mod recycle;
 pub mod wallpaper;
 
 use crate::catcher::{self, Reach};

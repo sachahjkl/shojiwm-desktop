@@ -48,6 +48,15 @@ const CATEGORIES: &[Category] = &[
         ],
     },
     Category {
+        icon: "folder-open",
+        name: "Files and Folders",
+        target: "files",
+        links: &[
+            ("Preview files with Space", "files"),
+            ("Recycle Bin and Start menu search", "files"),
+        ],
+    },
+    Category {
         icon: "calendar",
         name: "Clock and Region",
         target: "clock",

@@ -646,6 +646,9 @@ pub fn open_path(path: &str) {
 pub fn open(item: &Item) {
     match item.kind {
         Kind::ControlPanel => crate::control_panel::open(),
+        Kind::Trash if untrack(|| crate::settings::settings().with(|s| s.recycle_view)) => {
+            super::recycle::open()
+        }
         Kind::Trash | Kind::Folder | Kind::Computer | Kind::UserFiles => open_path(&item.path),
         Kind::Shortcut => gio_start("launch", &item.path),
         Kind::File => gio_start("open", &item.path),

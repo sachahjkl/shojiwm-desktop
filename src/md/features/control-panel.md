@@ -10,6 +10,10 @@ home page shows the categories in two columns when the window is wide enough, el
 
 ## Design
 
+- **Optional tools belong to their subject.** Give each tool an icon, a searchable task
+  and a persistent switch. A disabled tool must release its shortcuts and stop its work.
+  Keep the switch reachable even when the tool is off.
+
 - **Bluetooth is reachable even without an adapter.** The taskbar can hide the icon when
   hardware is absent. The Hardware and Sound links and search always lead to the
   [Bluetooth page](bluetooth.md). The page and the taskbar share the session's pairing agent.

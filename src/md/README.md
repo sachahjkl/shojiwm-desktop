@@ -53,6 +53,8 @@ A desktop in two looks (Kernel, the default, and Aero, Windows 7's) on the Shoji
 
 ## File Index
 
+- [features/files-tools.md](features/files-tools.md): desktop previews, recovery and Start search.
+
 - [features/bluetooth.md](features/bluetooth.md): the notification panel, device settings and
   pairing requests share the same BlueZ connection.
 - [features/click-catcher.md](features/click-catcher.md): the one layer per screen that closes

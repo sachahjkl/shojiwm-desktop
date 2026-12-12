@@ -53,6 +53,9 @@ pub struct Settings {
     /// New windows of a terminal that asks for tabs (the compositor's TABBED_PROGRAMS) open as
     /// tabs of its window used last, and its windows can be dropped on each other as tabs.
     pub terminal_tabs: bool,
+    pub quick_look: bool,
+    pub recycle_view: bool,
+    pub file_search: bool,
     /// "aero" or "kernel".
     pub theme: String,
     /// The programs the desktop starts, by key (terminal, fileManager, taskManager, clipboard,
@@ -140,6 +143,9 @@ impl Default for Settings {
             square_corners: false,
             tabs_everywhere: true,
             terminal_tabs: true,
+            quick_look: true,
+            recycle_view: true,
+            file_search: true,
             theme: "kernel".into(),
             programs: Map::new(),
             animation_speed: 1.0,
@@ -215,6 +221,9 @@ const KEYS: &[&str] = &[
     "squareCorners",
     "tabsEverywhere",
     "terminalTabs",
+    "quickLook",
+    "recycleView",
+    "fileSearch",
     "theme",
     "programs",
     "animationSpeed",
@@ -311,6 +320,9 @@ impl Settings {
         set!(square_corners, b("squareCorners"));
         set!(tabs_everywhere, b("tabsEverywhere"));
         set!(terminal_tabs, b("terminalTabs"));
+        set!(quick_look, b("quickLook"));
+        set!(recycle_view, b("recycleView"));
+        set!(file_search, b("fileSearch"));
         set!(theme, st("theme"));
         set!(programs, m("programs"));
         set!(animation_speed, f("animationSpeed"));
@@ -393,6 +405,9 @@ impl Settings {
             "squareCorners": self.square_corners,
             "tabsEverywhere": self.tabs_everywhere,
             "terminalTabs": self.terminal_tabs,
+            "quickLook": self.quick_look,
+            "recycleView": self.recycle_view,
+            "fileSearch": self.file_search,
             "theme": self.theme,
             "programs": self.programs,
             "animationSpeed": self.animation_speed,

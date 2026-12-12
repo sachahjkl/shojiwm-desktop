@@ -19,6 +19,50 @@ use std::rc::Rc;
 
 // ----- helpers ---------------------------------------------------------------------------------
 
+pub fn files_page() -> Div {
+    let option =
+        |icon: &'static str, label: &'static str, binding: Binding<bool>, help: &'static str| {
+            div()
+                .flex()
+                .flex_row()
+                .gap(12.0)
+                .child(shell_icon(icon, 32.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(0.0)
+                        .flex()
+                        .flex_col()
+                        .gap(4.0)
+                        .child(cp_check(label, binding))
+                        .child(note(help)),
+                )
+        };
+    div()
+        .flex()
+        .flex_col()
+        .gap(18.0)
+        .child(heading("Files and Folders"))
+        .child(option(
+            "pictures",
+            "Preview desktop files with Space",
+            setting(|s| s.quick_look, |s, v| s.quick_look = v),
+            "Select a picture or text file. Press Space again or Escape to close the preview.",
+        ))
+        .child(option(
+            "recycle-bin-full",
+            "Open the desktop Recycle Bin in its own window",
+            setting(|s| s.recycle_view, |s, v| s.recycle_view = v),
+            "See the original location and deletion date. Turn this off to use your file manager.",
+        ))
+        .child(option(
+            "documents",
+            "Search files and folders from the Start menu",
+            setting(|s| s.file_search, |s, v| s.file_search = v),
+            "Search visible names in your home folder. The index stays in memory.",
+        ))
+}
+
 /// A setting as a binding for a control: `get` reads it, `set` writes it.
 fn setting<T: 'static>(get: fn(&Settings) -> T, set: fn(&mut Settings, T)) -> Binding<T> {
     Binding::new(

@@ -853,6 +853,12 @@ impl Desk {
                     }));
                 }
                 if list.iter().all(|i| i.kind == Kind::File) {
+                    if one && untrack(|| settings().with(|s| s.quick_look)) {
+                        let file = item.clone();
+                        lines.push(MenuLine::item("Preview", move || {
+                            super::preview::open(&file)
+                        }));
+                    }
                     lines.push(open_with_line(list.clone()));
                 }
                 lines.push(MenuLine::separator());
@@ -1093,6 +1099,16 @@ fn background(desk: Desk) -> Div {
             }
             let ctrl = e.modifiers.ctrl;
             match &e.key {
+                Key::Named(NamedKey::Space)
+                    if !ctrl && untrack(|| settings().with(|s| s.quick_look)) =>
+                {
+                    if let [file] = desk.picked_items().as_slice()
+                        && file.kind == Kind::File
+                    {
+                        e.prevent_default();
+                        super::preview::open(file);
+                    }
+                }
                 Key::Named(NamedKey::Delete) => {
                     files::trash(&desk.picked_items());
                     desk.picked.set(Vec::new());
