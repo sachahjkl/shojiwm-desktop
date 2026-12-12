@@ -41,6 +41,13 @@ use anti_webui::shell::prelude::*;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("presentation-guard") {
+        if let Err(e) = status::presentation_guard() {
+            eprintln!("Presentation mode: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if args.first().map(String::as_str) == Some("msg") {
         if let Err(e) = ipc::send(&args[1..]) {
             eprintln!("shojiwm-shell: {e}");

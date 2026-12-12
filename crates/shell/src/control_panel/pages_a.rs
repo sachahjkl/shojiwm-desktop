@@ -1224,6 +1224,22 @@ const OVERRIDDEN_OPACITY: f32 = 0.5;
 pub fn notifications_page() -> Div {
     page(10.0)
         .child(heading("Select which icons appear on the taskbar"))
+        .child(row(12.0).child(crate::ui::desktop_icon("display",32.0))
+            .child(div().flex().flex_col().flex_1().gap(4.0)
+                .child(crate::status::presentation_control())
+                .child(note("Silence notifications and prevent sleep and the screen saver until you turn this off."))))
+        .child(option(
+            "network",
+            "Show transfer rates in the network panel",
+            setting(|s| s.network_rates, |s, v| s.network_rates = v),
+            "Show download and upload speeds for physical network interfaces.",
+        ))
+        .child(option(
+            "computer",
+            "Show power options on the taskbar",
+            setting(|s| s.power_panel, |s, v| s.power_panel = v),
+            "Check battery charge, choose an available power profile or put the computer to sleep.",
+        ))
         .child(option(
             "computer",
             "Show USB drives when connected",

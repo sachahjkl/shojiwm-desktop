@@ -268,7 +268,7 @@ fn follow_idle() -> Signal<bool> {
     effect(move || {
         let (chosen, minutes) =
             settings().with(|s| (s.screensaver != "none", s.screensaver_minutes));
-        if !chosen {
+        if !chosen || crate::status::presenting() {
             idle_now.set(false);
             return;
         }

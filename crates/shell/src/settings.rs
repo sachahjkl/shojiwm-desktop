@@ -57,6 +57,8 @@ pub struct Settings {
     pub recycle_view: bool,
     pub file_search: bool,
     pub usb_panel: bool,
+    pub power_panel: bool,
+    pub network_rates: bool,
     pub media_controls: bool,
     pub snap_corners: bool,
     pub snap_columns: i64,
@@ -155,6 +157,8 @@ impl Default for Settings {
             recycle_view: true,
             file_search: true,
             usb_panel: true,
+            power_panel: true,
+            network_rates: true,
             media_controls: true,
             snap_corners: true,
             snap_columns: 3,
@@ -241,6 +245,8 @@ const KEYS: &[&str] = &[
     "recycleView",
     "fileSearch",
     "usbPanel",
+    "powerPanel",
+    "networkRates",
     "mediaControls",
     "snapCorners",
     "snapColumns",
@@ -348,6 +354,8 @@ impl Settings {
         set!(recycle_view, b("recycleView"));
         set!(file_search, b("fileSearch"));
         set!(usb_panel, b("usbPanel"));
+        set!(power_panel, b("powerPanel"));
+        set!(network_rates, b("networkRates"));
         set!(media_controls, b("mediaControls"));
         set!(snap_corners, b("snapCorners"));
         set!(
@@ -444,6 +452,8 @@ impl Settings {
             "recycleView": self.recycle_view,
             "fileSearch": self.file_search,
             "usbPanel": self.usb_panel,
+            "powerPanel": self.power_panel,
+            "networkRates": self.network_rates,
             "mediaControls": self.media_controls,
             "snapCorners": self.snap_corners,
             "snapColumns": self.snap_columns,

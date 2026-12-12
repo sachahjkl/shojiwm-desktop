@@ -14,8 +14,10 @@ mod locale;
 
 pub(crate) use locale::{long_date, short_time};
 mod drives;
+mod energy;
 mod network;
 mod notifications;
+pub(crate) use notifications::{presentation_control, presentation_guard, presenting};
 
 use crate::settings::motion;
 use crate::theme::{Align, away_from_bar, corner, item_radius, popup_radius, scheme, theme};
@@ -32,6 +34,7 @@ pub enum Panel {
     ActionCenter,
     Notifications,
     Drives,
+    Energy,
     Bluetooth,
     Network,
     Volume,
@@ -110,6 +113,7 @@ pub fn area(output: Output) -> Div {
         .child(action_center::icon(&output.name))
         .child(notifications::icon(&output.name))
         .child(drives::icon(&output.name))
+        .child(energy::icon(&output.name))
         .child(bluetooth::icon(&output.name))
         .child(network::icon(&output.name))
         .child(audio::icon(&output.name))

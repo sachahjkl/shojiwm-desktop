@@ -12,7 +12,7 @@
 ## Next
 
 - **Window controls**: add Flip 3D, virtual desktops, always on top, opacity and interactive previews. Restore groups and placement at sign-in.
-- **Status panels**: show power profiles, microphone and camera use and network rates. Add presentation mode and indicators for volume, brightness, microphone, output and Caps Lock.
+- **Status panels**: show microphone and camera use. Add indicators for volume, brightness, microphone, output and Caps Lock.
 - **Transfers**: group file operations, downloads and archives. Send and receive Bluetooth files with confirmation.
 - **Taskbar folders**: browse pinned folders and raise a window when a file hovers over its button.
 - **Desktop gallery**: add weather, feeds, calendars, disks, network, photos, music and countdowns. Add sound schemes, pointer location and photo and aquarium screen savers.

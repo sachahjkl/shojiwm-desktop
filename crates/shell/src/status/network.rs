@@ -264,6 +264,77 @@ impl PanelState {
     }
 }
 
+fn rates() -> Div {
+    use std::collections::BTreeMap;
+    use std::time::Instant;
+    type Counters = BTreeMap<String, (u64, u64)>;
+    fn sample() -> (Instant, Counters) {
+        let mut counters = Counters::new();
+        for entry in std::fs::read_dir("/sys/class/net")
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let path = entry.path();
+            if !path.join("device").exists() {
+                continue;
+            }
+            let read = |field: &str| {
+                std::fs::read_to_string(path.join("statistics").join(field))
+                    .ok()?
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+            };
+            if let (Some(rx), Some(tx)) = (read("rx_bytes"), read("tx_bytes")) {
+                counters.insert(entry.file_name().to_string_lossy().into_owned(), (rx, tx));
+            }
+        }
+        (Instant::now(), counters)
+    }
+    fn speed(bytes: u64, seconds: f64) -> String {
+        let rate = bytes as f64 / seconds.max(0.001) / 1024.0;
+        if rate >= 1024.0 {
+            format!("{:.1} MiB/s", rate / 1024.0)
+        } else {
+            format!("{rate:.0} KiB/s")
+        }
+    }
+    let label = signal(String::new());
+    let previous = std::rc::Rc::new(std::cell::RefCell::new(None::<(Instant, Counters)>));
+    let busy = signal(false);
+    let update = move || {
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        let previous = previous.clone();
+        crate::background::off_thread(sample, move |(now, current)| {
+            if let Some((then, old)) = previous.borrow().as_ref() {
+                let elapsed = now.duration_since(*then).as_secs_f64();
+                let mut down = 0;
+                let mut up = 0;
+                for (name, (rx, tx)) in &current {
+                    if let Some((a, b)) = old.get(name) {
+                        down += rx.saturating_sub(*a);
+                        up += tx.saturating_sub(*b);
+                    }
+                }
+                label.set_if_changed(format!(
+                    "↓ {}     ↑ {}",
+                    speed(down, elapsed),
+                    speed(up, elapsed)
+                ));
+            }
+            *previous.borrow_mut() = Some((now, current));
+            busy.set(false);
+        });
+    };
+    update();
+    super::every(std::time::Duration::from_secs(1), update);
+    div().child(small_text(move || label.get(), || scheme().text))
+}
+
 /// The network panel.
 fn panel() -> Div {
     let state = PanelState {
@@ -366,6 +437,10 @@ fn panel() -> Div {
                 .pb(14.0)
                 .child(section_title("Currently connected to:"))
                 .child(current)
+                .child(show(
+                    || crate::settings::settings().with(|s| s.network_rates) && primary().is_some(),
+                    rates,
+                ))
                 .child(wireless.dyn_style(|s| if has_wifi() { s } else { s.hidden() })),
         )
         .child(footer(

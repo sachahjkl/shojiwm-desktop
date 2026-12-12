@@ -154,6 +154,16 @@ pub struct Task {
 /// Every task the pages hold: the Control Panel's search box and the Start menu's find them.
 pub const TASKS: &[Task] = &[
     Task {
+        text: "Turn presentation mode on or off",
+        page: "notifications",
+        words: "silent meeting notifications do not disturb sleep screen saver",
+    },
+    Task {
+        text: "Show power options and network speeds",
+        page: "notifications",
+        words: "battery profile energy sleep upload download rates bandwidth traffic",
+    },
+    Task {
         text: "Show removable drives and media controls",
         page: "notifications",
         words: "usb disk eject safely remove unmount storage music player volume playback",

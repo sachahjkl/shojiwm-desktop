@@ -10,6 +10,13 @@ home page shows the categories in two columns when the window is wide enough, el
 
 ## Design
 
+- **Live readings follow visible panels.** Sample network counters only while
+  the network panel is open. Ignore loopback and virtual interfaces to avoid
+  counting traffic twice. Use elapsed time between readings, not the timer interval.
+  The power panel follows UPower. Ask the profile service which modes it supports.
+  Presentation mode belongs to the session. Hold a sleep inhibitor only while
+  presenting and restore the previous notification preference on exit.
+
 - **Removable drives and media controls** live under notification area icons.
   Drive discovery follows device events, not a periodic disk scan. The kernel can
   reuse a device name. Check the disk sequence and mount state again before asking

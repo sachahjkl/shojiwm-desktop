@@ -77,6 +77,9 @@ struct History {
     entries: Signal<Vec<Entry>>,
     unread: Signal<u32>,
     do_not_disturb: Signal<bool>,
+    presenting: Signal<bool>,
+    transition: Signal<bool>,
+    presentation_error: Signal<String>,
 }
 
 /// How long the list stays unchanged before it is written: a burst of notifications makes one
@@ -85,6 +88,7 @@ const SAVE_DELAY: Duration = Duration::from_millis(300);
 
 thread_local! {
     static HISTORY: Cell<Option<History>> = const { Cell::new(None) };
+    static END_PRESENTATION: RefCell<Option<Sender<()>>> = const { RefCell::new(None) };
     /// The file has been read: until then, nothing is written over it.
     static LOADED: Cell<bool> = const { Cell::new(false) };
     /// Before the file has been read: (Clear all was chosen, the panel was opened).
@@ -109,6 +113,9 @@ fn history() -> History {
                         entries: signal(Vec::new()),
                         unread: signal(0),
                         do_not_disturb: signal(false),
+                        presenting: signal(false),
+                        transition: signal(false),
+                        presentation_error: signal(String::new()),
                     };
                     let path = file();
                     task(move || {
@@ -318,13 +325,138 @@ fn do_not_disturb() -> bool {
 }
 
 fn set_do_not_disturb(on: bool) {
+    if presenting() || history().transition.get_untracked() {
+        return;
+    }
     crate::programs::run_helper(if on { "hokum dnd on" } else { "hokum dnd off" });
+}
+
+pub(crate) fn presenting() -> bool {
+    history().presenting.get()
+}
+
+/// This process runs under logind's inhibitor. EOF restores notifications even
+/// when the shell exits before the user ends the presentation.
+pub(crate) fn presentation_guard() -> std::io::Result<()> {
+    use std::io::{self, Write};
+    use std::process::Command;
+    fn dnd(args: &[&str]) -> io::Result<String> {
+        let output = Command::new("hokum").arg("dnd").args(args).output()?;
+        if !output.status.success() {
+            return Err(io::Error::other("Hokum did not change notification mode."));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    }
+    let restore = match dnd(&[])?.as_str() {
+        "off" => {
+            dnd(&["on"])?;
+            true
+        }
+        "on" => false,
+        _ => return Err(io::Error::other("Unknown notification mode.")),
+    };
+    let result =
+        writeln!(io::stdout(), "ready").and_then(|_| io::copy(&mut io::stdin(), &mut io::sink()));
+    if restore {
+        dnd(&["off"])?;
+    }
+    result.map(|_| ())
+}
+
+fn set_presentation(on: bool) {
+    let h = history();
+    if h.transition.get_untracked() || h.presenting.get_untracked() == on {
+        return;
+    }
+    h.transition.set(true);
+    h.presentation_error.set(String::new());
+    if !on {
+        END_PRESENTATION.with(|slot| slot.borrow_mut().take());
+        return;
+    }
+    let (end, wait) = std::sync::mpsc::channel::<()>();
+    END_PRESENTATION.with(|slot| *slot.borrow_mut() = Some(end));
+    let updates = PRESENTATION_UPDATES
+        .with(|s| s.borrow().clone())
+        .expect("notification service");
+    std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        let run = || -> Result<(), String> {
+            // The helper inherits the inhibitor only after logind grants it. Its
+            // stdin closes even if the desktop exits without sending a stop event.
+            let mut child = Command::new("systemd-inhibit")
+                .args([
+                    "--what=idle:sleep",
+                    "--mode=block",
+                    "--who=ShojiWM",
+                    "--why=Presentation",
+                ])
+                .arg(std::env::current_exe().map_err(|e| e.to_string())?)
+                .arg("presentation-guard")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            let mut ready = String::new();
+            let mut out = BufReader::new(child.stdout.take().unwrap());
+            if out.read_line(&mut ready).is_ok() && ready.trim() == "ready" {
+                updates.send(Ok(true));
+                let _ = wait.recv();
+            }
+            drop(child.stdin.take());
+            let status = child.wait().map_err(|e| e.to_string())?;
+            if !status.success() || ready.trim() != "ready" {
+                return Err(
+                    "Cannot start presentation mode. Check sleep permissions and notifications."
+                        .into(),
+                );
+            }
+            Ok(())
+        };
+        updates.send(run().map(|()| false));
+    });
+}
+
+thread_local! {
+    static PRESENTATION_UPDATES: RefCell<Option<UiSender<Result<bool, String>>>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn presentation_control() -> Div {
+    let h = history();
+    div()
+        .flex()
+        .flex_col()
+        .gap(4.0)
+        .child(cp_check(
+            "Presentation mode",
+            Binding::new(presenting, set_presentation),
+        ))
+        .child(show(
+            move || h.transition.get(),
+            || crate::control_panel::note("Changing presentation mode…"),
+        ))
+        .child(show(
+            move || !h.presentation_error.with(String::is_empty),
+            move || crate::control_panel::note_text(move || h.presentation_error.get()),
+        ))
 }
 
 /// Watches the session bus for notifications, and Hokum for its Do not disturb, for as long
 /// as the shell runs.
 pub fn install() {
     let h = history();
+    let updates = ui_channel(move |result: Result<bool, String>| {
+        h.transition.set(false);
+        match result {
+            Ok(on) => h.presenting.set(on),
+            Err(message) => {
+                h.presenting.set(false);
+                h.presentation_error.set(message);
+            }
+        }
+    });
+    PRESENTATION_UPDATES.with(|slot| *slot.borrow_mut() = Some(updates));
     crate::background::watch(
         "busctl",
         &[
@@ -448,7 +580,9 @@ pub fn icon(output_name: &str) -> Div {
                     MenuLine::item("Clear all", clear)
                         .enabled(!history().entries.with(Vec::is_empty)),
                     MenuLine::separator(),
-                    MenuLine::item("Do not disturb", move || set_do_not_disturb(!dnd)).checked(dnd),
+                    MenuLine::item("Do not disturb", move || set_do_not_disturb(!dnd))
+                        .checked(dnd)
+                        .enabled(!presenting()),
                     MenuLine::separator(),
                     MenuLine::item("Customize notification icons", || {
                         crate::control_panel::open_page("notifications");
@@ -535,13 +669,19 @@ fn panel() -> Div {
                 }),
         )
         .child(empty)
+        .child(presentation_control().px(10.0))
         .child(div().flex_1().min_h(8.0))
         .child(footer(
             32.0,
             false,
-            cp_check(
-                "Do not disturb",
-                Binding::new(do_not_disturb, set_do_not_disturb),
+            show(
+                || !presenting(),
+                || {
+                    cp_check(
+                        "Do not disturb",
+                        Binding::new(do_not_disturb, set_do_not_disturb),
+                    )
+                },
             ),
         ))
 }
