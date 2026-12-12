@@ -484,7 +484,7 @@ fn projection(d: Display) -> Div {
     page_column(8.0)
         .child(
             control_row(10.0)
-                .child(crate::ui::shell_icon("display", 28.0))
+                .child(crate::ui::desktop_icon("display", 28.0))
                 .child(cp_check(
                     "Open display settings with Super+P",
                     Binding::new(

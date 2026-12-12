@@ -21,7 +21,7 @@ pub use controls::{
 };
 pub use frame::{popup_frame, rich_tooltip, shell_tooltip};
 pub use gradient::{horizontal_gradient, vertical_gradient};
-pub use icon::shell_icon;
+pub use icon::{desktop_icon, shell_icon};
 // For the modules that still call `anti_webui::shell::icon_path` on the UI thread.
 #[allow(unused_imports)]
 pub use icon::resolved_icon;

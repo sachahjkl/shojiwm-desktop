@@ -1,6 +1,6 @@
 //! USB disks use the kernel disk sequence as well as a reusable /dev name.
 use super::*;
-use crate::ui::{aero_scroll, cp_button, popup_frame, section_title, shell_icon};
+use crate::ui::{aero_scroll, cp_button, desktop_icon, popup_frame, section_title};
 use serde_json::Value;
 use std::process::Command;
 use std::sync::{
@@ -222,7 +222,7 @@ pub(super) fn icon(output: &str) -> Div {
                 s.hidden()
             }
         })
-        .child(shell_icon("computer", 16.0))
+        .child(desktop_icon("computer", 16.0))
         .on_click(move |e| click_or_settings(e, &opener, Panel::Drives, settings))
         .child(panel_popup(output, Panel::Drives, Align::Center, panel));
     crate::ui::shell_tooltip(cell, untrack(|| away_from_bar(Align::Center)), || {

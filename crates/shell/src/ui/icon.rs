@@ -13,6 +13,15 @@ use std::rc::Rc;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
 
+/// Use bundled artwork for desktop tools even if the system theme lacks an icon.
+pub fn desktop_icon(name: &str, size: f32) -> Div {
+    div().flex_none().size(size).child(
+        img(crate::paths::asset(&format!("icons/{name}.png")))
+            .size(size)
+            .object_fit(ObjectFit::Contain),
+    )
+}
+
 /// An icon `size` logical pixels square: `name` from the icon theme (`firefox`), or a file
 /// (`/path/to/icon.svg`, `file:///path`). The theme is asked for the size in the screen's own
 /// pixels, so a theme with fixed sizes gives a picture that the scale does not blur. An empty

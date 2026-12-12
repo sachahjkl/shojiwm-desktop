@@ -1,7 +1,7 @@
 use super::{files, preview};
 use crate::control_panel::note;
 use crate::theme::scheme;
-use crate::ui::{aero_scroll_gutter, cp_button, cp_link, shell_icon};
+use crate::ui::{aero_scroll_gutter, cp_button, cp_link, desktop_icon};
 use anti_webui::prelude::*;
 use std::process::Command;
 use std::sync::Arc;
@@ -150,7 +150,7 @@ impl Bin {
                     .flex_row()
                     .items_center()
                     .gap(10.0)
-                    .child(shell_icon("file", 24.0))
+                    .child(desktop_icon("file", 24.0))
                     .child(
                         div()
                             .flex_1()

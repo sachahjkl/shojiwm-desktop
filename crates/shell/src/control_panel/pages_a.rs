@@ -29,7 +29,7 @@ fn option(
         .flex()
         .flex_row()
         .gap(12.0)
-        .child(shell_icon(icon, 32.0))
+        .child(crate::ui::desktop_icon(icon, 32.0))
         .child(
             div()
                 .flex_1()
@@ -53,7 +53,7 @@ pub fn placement_page() -> Div {
         ))
         .child(
             row(12.0)
-                .child(shell_icon("control-panel", 32.0))
+                .child(crate::ui::desktop_icon("control-panel", 32.0))
                 .child(note("Columns along the bottom edge:"))
                 .child(
                     cp_combo(
