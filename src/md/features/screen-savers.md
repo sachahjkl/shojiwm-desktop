@@ -6,6 +6,11 @@ Lock screen page chooses it, shows it live in a small monitor, and holds its opt
 
 ## One saver, one module
 
+Aquarium uses the shared mesh batches for fish, moving fins, leaves, stones
+and rising bubbles. Keep the object count fixed across screen resolutions.
+Photos reads only a folder the user picked. Crossfade two textures, then leave
+the view still until the next slide. Never change the desktop wallpaper.
+
 Each saver is a module of `crates/shell/src/savers/`. There are three kinds:
 
 - **A flat saver** implements `Saver`: `new(width, height, options)` for a box of that size in

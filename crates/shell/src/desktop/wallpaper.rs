@@ -151,7 +151,7 @@ pub fn next() {
 }
 
 /// The pictures of a folder, in name order. On a worker only.
-fn pictures(folder: &str) -> Vec<String> {
+pub(crate) fn pictures(folder: &str) -> Vec<String> {
     let mut pictures: Vec<String> = std::fs::read_dir(folder)
         .map(|dir| {
             dir.flatten()

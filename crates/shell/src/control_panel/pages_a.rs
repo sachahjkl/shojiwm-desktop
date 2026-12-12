@@ -936,6 +936,26 @@ pub fn lock_page() -> Div {
                 )),
         )
         .child(show(
+            || settings().with(|s| s.screensaver == "photos"),
+            || {
+                let folder = signal(settings().with_untracked(|s| s.photo_folder.clone()));
+                let (frame, input) = field(folder, FOLDER_FIELD_WIDTH);
+                let commit =
+                    move || change(|s| s.photo_folder = folder.get_untracked().trim().to_owned());
+                row(10.0).child(note("Photo folder:")).child(
+                    frame.child(
+                        input
+                            .on_submit(move |_| commit())
+                            .on_focus_change(move |on| {
+                                if !on {
+                                    commit();
+                                }
+                            }),
+                    ),
+                )
+            },
+        ))
+        .child(show(
             || settings().with(|s| s.screensaver == "bubbles"),
             || {
                 row(12.0).child(note("Number of bubbles:")).child(

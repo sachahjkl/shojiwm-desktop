@@ -15,7 +15,7 @@
 - **Status panels**: show microphone and camera use. Add indicators for volume, brightness, microphone, output and Caps Lock.
 - **Transfers**: group file operations, downloads and archives. Send and receive Bluetooth files with confirmation.
 - **Taskbar folders**: browse pinned folders and raise a window when a file hovers over its button.
-- **Desktop gallery**: add weather, feeds, calendars, disks, network, photos, music and countdowns. Add sound schemes, pointer location and photo and aquarium screen savers.
+- **Desktop gallery**: add weather, feeds, calendars, disks, network, photos, music and countdowns. Add sound schemes and pointer location.
 
 - **Libadwaita programs in the desktop's look**: GTK 4 programs that use libadwaita (Ghostty among them) ignore the GTK themes; give them the look through their own style sheet.
 - **The upstream pull requests merged**: the portal's external picker (bea4dev/ShojiWM#238), Num Lock at session start (#239), and the other branches in the fork's `FORK.md`. Each one merged leaves the fork.

@@ -94,6 +94,7 @@ pub struct Settings {
     pub wallpaper_position: String,
     /// "none" or the id of one of `savers::KINDS`.
     pub screensaver: String,
+    pub photo_folder: String,
     pub screensaver_minutes: i64,
     /// How many bubbles the Bubbles screen saver shows.
     pub screensaver_bubbles: i64,
@@ -190,6 +191,7 @@ impl Default for Settings {
             glass_color_strength: 0.35,
             wallpaper_position: "fill".into(),
             screensaver: "none".into(),
+            photo_folder: String::new(),
             screensaver_minutes: 5,
             screensaver_bubbles: 12,
             screensaver_star_speed: 2,
@@ -272,6 +274,7 @@ const KEYS: &[&str] = &[
     "glassColorStrength",
     "wallpaperPosition",
     "screensaver",
+    "photoFolder",
     "screensaverMinutes",
     "screensaverBubbles",
     "screensaverStarSpeed",
@@ -397,6 +400,7 @@ impl Settings {
         set!(glass_color_strength, f("glassColorStrength"));
         set!(wallpaper_position, st("wallpaperPosition"));
         set!(screensaver, st("screensaver"));
+        set!(photo_folder, st("photoFolder"));
         set!(screensaver_minutes, i("screensaverMinutes"));
         set!(screensaver_bubbles, i("screensaverBubbles"));
         set!(screensaver_star_speed, i("screensaverStarSpeed"));
@@ -481,6 +485,7 @@ impl Settings {
             "glassColorStrength": self.glass_color_strength,
             "wallpaperPosition": self.wallpaper_position,
             "screensaver": self.screensaver,
+            "photoFolder": self.photo_folder,
             "screensaverMinutes": self.screensaver_minutes,
             "screensaverBubbles": self.screensaver_bubbles,
             "screensaverStarSpeed": self.screensaver_star_speed,

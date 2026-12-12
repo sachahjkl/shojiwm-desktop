@@ -3,6 +3,7 @@
 //! GPU. [`view`] runs one in a box of any size, so the full-screen layer and the Control Panel's
 //! preview run the same code. See `src/md/features/screen-savers.md`.
 
+mod aquarium;
 mod aurora;
 mod bubbles;
 mod clock;
@@ -11,6 +12,7 @@ mod flat;
 mod gpu;
 mod mystify;
 mod neon;
+mod photos;
 mod ribbons;
 pub mod solid;
 mod starfield;
@@ -94,6 +96,11 @@ pub const KINDS: &[Kind] = &[
         make: None,
     },
     Kind {
+        id: "aquarium",
+        label: "Aquarium",
+        make: Some(Make::Solid(|a, _| Box::new(aquarium::Aquarium::new(a)))),
+    },
+    Kind {
         id: "aurora",
         label: "Aurora",
         make: Some(Make::Flat(|w, h, _| Box::new(aurora::Aurora::new(w, h)))),
@@ -134,6 +141,11 @@ pub const KINDS: &[Kind] = &[
         id: "neon",
         label: "Neon lines",
         make: Some(Make::Flat(|w, h, _| Box::new(neon::Neon::new(w, h)))),
+    },
+    Kind {
+        id: "photos",
+        label: "Photos",
+        make: Some(Make::View(photos::view)),
     },
     Kind {
         id: "ribbons",
