@@ -331,12 +331,19 @@ export class FloatingWindowManager {
     null;
   private corners = true;
   private columns = [5, 5, 5];
+  private suggestions = false;
+  public suggest?: (
+    source: WaylandWindow,
+    side: "left" | "right",
+    output: string,
+  ) => void;
   private shake = false;
 
   public setPlacement(params: unknown): void {
     if (!params || typeof params !== "object") return;
     const options = params as Record<string, unknown>;
     this.corners = options.corners !== false;
+    this.suggestions = options.suggestions === true;
     const count = Number(options.columns);
     const length = [0, 2, 3, 4, 5].includes(count) ? count : 3;
     const weights = Array.isArray(options.weights) ? options.weights : [];
@@ -1107,6 +1114,28 @@ export class FloatingWindowManager {
       return;
     }
     this.snap(window, zone.kind, zone.outputName, zone.rect);
+    if (zone.kind !== "cell")
+      this.offerOtherHalf(window, zone.kind, zone.outputName);
+  }
+
+  private offerOtherHalf(
+    window: WaylandWindow,
+    side: "left" | "right",
+    output = this.outputOf(window),
+  ): void {
+    if (!this.suggestions || !output) return;
+    const other = side === "left" ? "right" : "left";
+    if (
+      this.recentWindows().some(
+        (w) =>
+          w !== window &&
+          !w.state[WIN_MINIMIZED].peek() &&
+          this.outputOf(w) === output &&
+          w.state[WIN_SNAPPED].peek() === other,
+      )
+    )
+      return;
+    this.suggest?.(window, other, output);
   }
 
   /**
@@ -1355,6 +1384,7 @@ export class FloatingWindowManager {
       return;
     }
     this.snap(window, side);
+    this.offerOtherHalf(window, side);
   }
 
   /** The name of the next output left (-1) or right (1) of the window's. */

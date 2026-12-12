@@ -176,7 +176,7 @@ pub const TASKS: &[Task] = &[
     Task {
         text: "Arrange windows on your screens",
         page: "placement",
-        words: "shake minimize snap corners grid thirds quarters columns custom zones widths layout move monitors shortcut always on top opacity transparency thumbnail",
+        words: "shake minimize snap corners grid thirds quarters columns custom zones widths layout move monitors shortcut always on top opacity transparency thumbnail suggestions free space",
     },
     Task {
         text: "Preview files with Space",

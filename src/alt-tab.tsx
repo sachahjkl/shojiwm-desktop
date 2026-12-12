@@ -29,7 +29,11 @@ import {
   type ReadonlySignal,
   type WaylandWindow,
 } from "shoji_wm";
-import type { FloatingWindowManager } from "./window-manager";
+import {
+  WIN_FULLSCREEN,
+  WIN_SNAPPED,
+  type FloatingWindowManager,
+} from "./window-manager";
 
 /** Sizes of the panel, in logical pixels. */
 const PANEL = {
@@ -50,6 +54,7 @@ const TEXTURE_MARGIN = 40;
 const MAX_WINDOWS = 24;
 
 interface Session {
+  fill?: { source: WaylandWindow; side: "left" | "right" };
   outputName: string;
   windows: WaylandWindow[];
   index: number;
@@ -70,12 +75,17 @@ interface PanelLayout {
   cells: CellLayout[];
 }
 
-function panelLayout(output: OutputInfo, count: number): PanelLayout {
+function panelLayout(
+  output: OutputInfo,
+  count: number,
+  side?: "left" | "right",
+): PanelLayout {
   const { width: outputWidth, height: outputHeight } =
     outputLogicalSize(output);
+  const region = side ? outputWidth / 2 : outputWidth;
   const available = Math.max(
     PANEL.cellWidth,
-    outputWidth * 0.92 - PANEL.padding * 2,
+    region * 0.92 - PANEL.padding * 2,
   );
   const perRow = Math.max(
     1,
@@ -88,7 +98,7 @@ function panelLayout(output: OutputInfo, count: number): PanelLayout {
     PANEL.padding * 2 + columns * PANEL.cellWidth + (columns - 1) * PANEL.gap;
   const cellHeight = PANEL.cellHeight + PANEL.titleHeight;
   const height = PANEL.padding * 2 + rows * cellHeight + (rows - 1) * PANEL.gap;
-  const x = Math.round((outputWidth - width) / 2);
+  const x = Math.round((side === "right" ? region : 0) + (region - width) / 2);
   const y = Math.round((outputHeight - height) / 2);
 
   const cells: CellLayout[] = [];
@@ -139,7 +149,11 @@ export function createAltTab(
       announce(null);
       return;
     }
-    const cells = panelLayout(output, next.windows.length).cells;
+    const cells = panelLayout(
+      output,
+      next.windows.length,
+      next.fill?.side,
+    ).cells;
     announce({
       output: next.outputName,
       selected: next.index,
@@ -165,7 +179,19 @@ export function createAltTab(
       return;
     }
     const window = current.windows[current.index];
-    if (activate && window) {
+    if (activate && window && manager.windowById(window.id) === window) {
+      if (current.fill) {
+        const { source, side } = current.fill;
+        if (
+          !COMPOSITOR.output.get(current.outputName) ||
+          manager.windowById(source.id) !== source ||
+          source.state[WIN_SNAPPED].peek() !==
+            (side === "left" ? "right" : "left") ||
+          window.state[WIN_FULLSCREEN].peek()
+        )
+          return;
+        manager.snap(window, side, current.outputName);
+      }
       manager.activate(window);
     }
   }
@@ -204,24 +230,54 @@ export function createAltTab(
     return null;
   }
 
-  function open(delta: number): void {
+  manager.suggest = (source, side, output) => {
+    if (!session.peek()) open(0, { source, side }, output);
+  };
+
+  function open(
+    delta: number,
+    fill?: Session["fill"],
+    outputName = manager.outputName(),
+  ): void {
     const current = session.peek();
     if (current) {
       step(delta);
       return;
     }
 
-    const windows = manager.recentWindows().slice(0, MAX_WINDOWS);
-    if (windows.length < 2) {
+    const windows = manager
+      .recentWindows()
+      .filter(
+        (w) =>
+          !fill ||
+          (w !== fill.source &&
+            w.isResizable.peek() &&
+            !w.isTransient.peek() &&
+            !w.state[WIN_FULLSCREEN].peek()),
+      )
+      .slice(0, MAX_WINDOWS);
+    if (windows.length < (fill ? 1 : 2)) {
       return;
     }
-    const outputName = manager.outputName();
     if (!outputName) {
       return;
     }
 
+    if (fill) {
+      const output = COMPOSITOR.output.get(outputName);
+      if (!output) return;
+      const { height } = outputLogicalSize(output);
+      const available = height - PANEL.padding * 2;
+      const panel = panelLayout(output, windows.length, fill.side);
+      const visible = panel.cells.filter(
+        (c) => c.y + c.height - panel.y - PANEL.padding <= available,
+      );
+      if (!visible.length) return;
+      windows.length = visible.length;
+    }
     const count = windows.length;
     setSession({
+      fill,
       outputName,
       windows,
       index: ((delta % count) + count) % count,
@@ -230,7 +286,7 @@ export function createAltTab(
     grab = COMPOSITOR.input.grab({
       onKey(event) {
         if (event.state === "released") {
-          if (event.key === "Alt_L" || event.key === "Alt_R") {
+          if (!fill && (event.key === "Alt_L" || event.key === "Alt_R")) {
             close(true);
           }
           return;
@@ -337,7 +393,11 @@ export function createAltTab(
       return null;
     }
 
-    const panel = panelLayout(output, current.windows.length);
+    const panel = panelLayout(
+      output,
+      current.windows.length,
+      current.fill?.side,
+    );
     layout = panel;
     const selected = panel.cells[current.index];
 

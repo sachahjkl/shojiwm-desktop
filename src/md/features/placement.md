@@ -1,5 +1,9 @@
 # Window placement
 
+After a half-screen snap, optionally offer the opposite half through the
+window switcher. Skip an occupied half. Never accept on modifier release.
+Only a click or an explicit keyboard choice moves the second window.
+
 Column widths are relative weights, not pixel counts. Keep five weights so
 turning the bottom edge off does not discard the layout. Use the same rounded
 edges for hit testing, preview and placement on each display.

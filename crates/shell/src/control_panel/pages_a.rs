@@ -119,6 +119,12 @@ pub fn placement_page() -> Div {
         )
         .child(column_editor())
         .child(option(
+            "display",
+            "Suggest windows for the other half of the screen",
+            setting(|s| s.snap_suggestions, |s, v| s.snap_suggestions = v),
+            "Snap a window to the left or right. Choose a thumbnail or press Escape to leave the space free.",
+        ))
+        .child(option(
             "computer",
             "Move windows between screens",
             setting(

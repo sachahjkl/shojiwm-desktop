@@ -65,6 +65,7 @@ pub struct Settings {
     pub media_controls: bool,
     pub snap_corners: bool,
     pub snap_columns: i64,
+    pub snap_suggestions: bool,
     pub column_weights: [u8; 5],
     pub shake_window: bool,
     pub window_effects: bool,
@@ -172,6 +173,7 @@ impl Default for Settings {
             media_controls: true,
             snap_corners: true,
             snap_columns: 3,
+            snap_suggestions: false,
             column_weights: [5; 5],
             shake_window: false,
             window_effects: true,
@@ -267,6 +269,7 @@ const KEYS: &[&str] = &[
     "mediaControls",
     "snapCorners",
     "snapColumns",
+    "snapSuggestions",
     "columnWeights",
     "shakeWindow",
     "windowEffects",
@@ -382,6 +385,7 @@ impl Settings {
         set!(network_rates, b("networkRates"));
         set!(media_controls, b("mediaControls"));
         set!(snap_corners, b("snapCorners"));
+        set!(snap_suggestions, b("snapSuggestions"));
         set!(
             snap_columns,
             i("snapColumns").filter(|n| matches!(*n, 0 | 2..=5))
@@ -494,6 +498,7 @@ impl Settings {
             "mediaControls": self.media_controls,
             "snapCorners": self.snap_corners,
             "snapColumns": self.snap_columns,
+            "snapSuggestions": self.snap_suggestions,
             "columnWeights": self.column_weights,
             "shakeWindow": self.shake_window,
             "windowEffects": self.window_effects,
