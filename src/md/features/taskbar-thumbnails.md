@@ -21,8 +21,20 @@ and a live picture. The pointer can cross from the button to the cards and click
   `thumb_delay`.
 - **One list of groups per bar** (`Bar::groups`) for the row of buttons and the thumbnails. A
   card finds its window by id in the few windows of its group.
-- **A right press on a button cancels the delayed opening** (`thumb_delay`) and closes the
-  thumbnails: the jump list opens alone.
+- **Menus take priority over hover.** Opening a menu ends the current hover and closes the
+  thumbnails. A card's own menu keeps its thumbnails. A hover cannot dismiss a menu, even
+  if the grab sends the pointer back to a button. A primary click can still show a group.
+  A delayed opening belongs to one visit to a button: a timer already due can run after
+  cancellation, even after the menu closed or the pointer returned to the same button.
+  A disappearing tray icon releases its own menu. A late dismissal cannot close another
+  icon's menu or keep previews blocked after the owner has gone.
+- **The hidden icons share one rule with the Control Panel.** Both count only the items
+  the shell can show. The Bluetooth applet has its own replacement. The arrow exists for
+  hidden items or a tray drag. With no hidden items it only accepts a drop. Hover lights
+  the target but never keeps it alive.
+  A local drop ends the drag for the bar. Moving the last hidden item can close the source
+  layer before it receives the platform's end event. The toolkit keeps the drag value
+  across layers until the source receives that event.
 - **A card has a menu on a right press**: "Close window" (as its close button) and "Terminate".
   The menu is a popup of the thumbnails' layer; its grab takes the pointer from them, so `Bar`
   keeps a third fact, `card_menu`, and the hide effect waits while it is set. The card that

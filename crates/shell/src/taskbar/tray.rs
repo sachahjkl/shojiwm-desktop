@@ -30,9 +30,29 @@ use std::time::Duration;
 /// The MIME type of a notification-area icon being dragged: its item id.
 pub const TRAY_MIME: &str = "application/x-shojiwm-desktop-tray-item";
 
-/// A notification-area icon being dragged: its item id.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TrayDrag(pub String);
+/// The source layer can close after a local drop, before the platform reports its end.
+#[derive(Clone)]
+struct TrayDrag {
+    id: String,
+    dropped: Signal<bool>,
+}
+
+impl TrayDrag {
+    fn active(&self) -> bool {
+        self.dropped.is_alive() && !self.dropped.get()
+    }
+
+    fn finish(&self) -> String {
+        if self.dropped.is_alive() {
+            self.dropped.set(true);
+        }
+        self.id.clone()
+    }
+}
+
+fn dragging_icon() -> bool {
+    dragged::<TrayDrag>().is_some_and(|drag| drag.active())
+}
 
 /// Up to this many items, the ones with no choice made show on the taskbar; beyond it they wait
 /// in the popover.
@@ -61,7 +81,7 @@ const OVERFLOW_AWAY: f32 = 2.0;
 
 /// The programs' items, but blueman's: the shell draws its own Bluetooth icon and panel when
 /// there is an adapter, and its applet keeps running only for its pairing agent.
-fn items() -> Vec<TrayItem> {
+pub(crate) fn items() -> Vec<TrayItem> {
     tray()
         .items()
         .into_iter()
@@ -72,16 +92,17 @@ fn items() -> Vec<TrayItem> {
 /// Whether an item shows on the taskbar, or only in the popover of hidden icons: the choice made
 /// for it, else shown while there are few items. Reading it tracks it.
 pub fn tray_visible(id: &str) -> bool {
-    let count = tray().items().len();
-    settings().with(|s| {
-        if s.tray_show_all || s.tray_shown.iter().any(|x| x == id) {
-            true
-        } else if s.tray_hidden.iter().any(|x| x == id) {
-            false
-        } else {
-            count <= SHOWN_BY_DEFAULT
-        }
-    })
+    visible(id, items().len())
+}
+
+fn visible(id: &str, count: usize) -> bool {
+    settings().with(|s| visible_with(s, id, count))
+}
+
+fn visible_with(s: &Settings, id: &str, count: usize) -> bool {
+    s.tray_show_all
+        || s.tray_shown.iter().any(|x| x == id)
+        || (count <= SHOWN_BY_DEFAULT && !s.tray_hidden.iter().any(|x| x == id))
 }
 
 /// Shows the icon `id` at `index` among `order`, the ids shown now, left to right; the taskbar
@@ -98,7 +119,7 @@ pub fn place_tray_icon(id: &str, index: usize, order: &[String]) {
 /// Shows an icon on the taskbar, or hides it in the popover. Hiding one icon while every icon
 /// is shown: the others stay shown, now by choice.
 pub fn set_tray_visible(id: &str, on: bool) {
-    let others: Vec<String> = untrack(|| tray().items())
+    let others: Vec<String> = untrack(items)
         .into_iter()
         .map(|i| i.id)
         .filter(|other| other != id)
@@ -117,9 +138,11 @@ pub fn set_tray_visible(id: &str, on: bool) {
 /// shown by default.
 fn shown_items() -> Vec<TrayItem> {
     let order = settings().with(|s| s.tray_shown.clone());
-    let mut ranked: Vec<(usize, TrayItem)> = items()
+    let items = items();
+    let count = items.len();
+    let mut ranked: Vec<(usize, TrayItem)> = items
         .into_iter()
-        .filter(|i| tray_visible(&i.id))
+        .filter(|i| visible(&i.id, count))
         .enumerate()
         .map(|(natural, i)| {
             (
@@ -136,9 +159,11 @@ fn shown_items() -> Vec<TrayItem> {
 }
 
 fn hidden_items() -> Vec<TrayItem> {
-    items()
+    let items = items();
+    let count = items.len();
+    items
         .into_iter()
-        .filter(|i| !tray_visible(&i.id))
+        .filter(|i| !visible(&i.id, count))
         .collect()
 }
 
@@ -170,7 +195,7 @@ pub(super) fn take_drops(target: Div, bar: Bar) -> Div {
         .on_drag_over::<TrayDrag>(move |drag, e| {
             let count = untrack(shown_items).len();
             over.tray_drop
-                .set(Some((drag.0.clone(), index_at(&over, e, count))));
+                .set(Some((drag.id.clone(), index_at(&over, e, count))));
         })
         .on_drag_hover(move |inside| {
             if !inside {
@@ -181,7 +206,7 @@ pub(super) fn take_drops(target: Div, bar: Bar) -> Div {
             bar.tray_drop.set(None);
             let order: Vec<String> = untrack(shown_items).into_iter().map(|i| i.id).collect();
             let at = index_at(&bar, e, order.len());
-            let id = drag.0.clone();
+            let id = drag.finish();
             // After the drag has ended: the change can remove its source.
             set_timeout(Duration::ZERO, move || place_tray_icon(&id, at, &order));
         })
@@ -189,14 +214,32 @@ pub(super) fn take_drops(target: Div, bar: Bar) -> Div {
 
 /// Hides an icon dropped here, once the drag has ended.
 fn hide_dropped(drag: &TrayDrag, _: &DropEvent) {
-    let id = drag.0.clone();
+    let id = drag.finish();
     set_timeout(Duration::ZERO, move || set_tray_visible(&id, false));
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Arrow {
+    Absent,
+    DropOnly,
+    OpenOverflow,
+}
+
+fn arrow_state(has_hidden: bool, dragging: bool) -> Arrow {
+    if has_hidden {
+        Arrow::OpenOverflow
+    } else if dragging {
+        Arrow::DropOnly
+    } else {
+        Arrow::Absent
+    }
 }
 
 /// The arrow and the shown icons.
 pub(super) fn area(bar: Bar) -> Div {
     let shown = memo(shown_items);
-    let hidden = memo(hidden_items);
+    let has_hidden = memo(|| !hidden_items().is_empty());
+    let state = memo(move || arrow_state(has_hidden.get(), dragging_icon()));
     // The index among the shown icons of the one dragged over the bar, if it is one of them.
     let preview_from = {
         let drop = bar.tray_drop;
@@ -297,15 +340,17 @@ pub(super) fn area(bar: Bar) -> Div {
                 crate::start_menu::close();
             }
         })
-        .child(arrow(bar.clone(), hidden))
+        .child(show(
+            move || state.get() != Arrow::Absent,
+            move || arrow(bar.clone(), state),
+        ))
         .child(icons)
 }
 
 /// "Show hidden icons": the arrow, and its popover.
-fn arrow(bar: Bar, hidden: Memo<Vec<TrayItem>>) -> Div {
+fn arrow(bar: Bar, state: Memo<Arrow>) -> Div {
     let ui = Interaction::new();
     let over = signal(false);
-    let dragging = memo(|| dragged::<TrayDrag>().is_some());
     let open = bar.overflow_open;
     let click = bar;
     div()
@@ -316,15 +361,7 @@ fn arrow(bar: Bar, hidden: Memo<Vec<TrayItem>>) -> Div {
         .items_center()
         .justify_center()
         .interaction(ui)
-        .dyn_style(move |s| {
-            let s = s.h(theme().tray_icon_size + ICON_ROOM);
-            // Kept while an icon is dragged, so that there is somewhere to drop the last one.
-            if hidden.with(Vec::is_empty) && !dragging.get() && !over.get() {
-                s.hidden()
-            } else {
-                s
-            }
-        })
+        .dyn_style(|s| s.h(theme().tray_icon_size + ICON_ROOM))
         .child(
             div()
                 .absolute()
@@ -334,7 +371,7 @@ fn arrow(bar: Bar, hidden: Memo<Vec<TrayItem>>) -> Div {
                 .bottom(0.0)
                 .bg(HOVER_ON_GLASS)
                 .dyn_style(move |s| {
-                    let lit = ui.hovered() || open.get() || over.get();
+                    let lit = ui.hovered() || open.get() || (over.get() && dragging_icon());
                     s.rounded(item_radius())
                         .opacity(if lit { 1.0 } else { 0.0 })
                         .transition(Transition::ms(motion(theme().fade)))
@@ -350,6 +387,10 @@ fn arrow(bar: Bar, hidden: Memo<Vec<TrayItem>>) -> Div {
                 )),
         )
         .on_click(move |_| {
+            // With all icons shown, the arrow only takes a drop.
+            if untrack(|| state.get()) != Arrow::OpenOverflow {
+                return;
+            }
             let now = !click.overflow_open.get_untracked();
             click.close_popups();
             click.overflow_open.set(now);
@@ -362,7 +403,7 @@ fn arrow(bar: Bar, hidden: Memo<Vec<TrayItem>>) -> Div {
 /// Closes the popover of hidden icons, unless one of its icons is being dragged: the drag
 /// comes back to it until it ends.
 pub(super) fn close_overflow(bar: &Bar) {
-    if untrack(dragged::<TrayDrag>).is_none() {
+    if !untrack(dragging_icon) {
         bar.overflow_open.set(false);
     }
 }
@@ -680,6 +721,16 @@ fn tray_icon(bar: Bar, item: TrayItem, in_taskbar: bool) -> Div {
         let menus = bar.tray_menu;
         memo(move || menus.with(|m| m.as_deref() == Some(key.as_str())))
     };
+    // An icon can disappear with its popup before the compositor sends a dismissal.
+    let active_menu = bar.tray_menu;
+    let owner = key.clone();
+    on_cleanup(move || {
+        if active_menu.is_alive()
+            && active_menu.with_untracked(|current| current.as_ref() == Some(&owner))
+        {
+            active_menu.set(None);
+        }
+    });
     // Programs fill some menus only when told they are about to be shown.
     effect(move || {
         if menu_open.get()
@@ -710,7 +761,11 @@ fn tray_icon(bar: Bar, item: TrayItem, in_taskbar: bool) -> Div {
     };
     let press_menu = toggle_menu;
     let (click_used, aux_used) = (used, used);
-    let drag_id = id.clone();
+    let dropped = signal(false);
+    let drag = TrayDrag {
+        id: id.clone(),
+        dropped,
+    };
     let menu_bar = bar.clone();
     let size = untrack(|| theme().tray_icon_size);
     div()
@@ -745,10 +800,11 @@ fn tray_icon(bar: Bar, item: TrayItem, in_taskbar: bool) -> Div {
         // A platform drag, so that it can leave the taskbar: dropped where nothing takes it, an
         // icon of the taskbar goes to the popover.
         .draggable(move || {
-            DragData::new(TrayDrag(drag_id.clone())).data(TRAY_MIME, drag_id.as_bytes().to_vec())
+            dropped.set(false);
+            DragData::new(drag.clone()).data(TRAY_MIME, drag.id.as_bytes().to_vec())
         })
         .on_drag_end(move |result| {
-            if in_taskbar && result == DragResult::Cancelled {
+            if in_taskbar && result == DragResult::Cancelled && !dropped.get_untracked() {
                 let id = id.clone();
                 set_timeout(Duration::ZERO, move || set_tray_visible(&id, false));
             }
@@ -796,6 +852,9 @@ fn tray_icon(bar: Bar, item: TrayItem, in_taskbar: bool) -> Div {
             Some(popup_menu(
                 move || menu_open.get(),
                 move || {
+                    if !untrack(|| menu_open.get()) {
+                        return;
+                    }
                     close.tray_menu.set(None);
                     // A choice made in the menu of a hidden icon closes the popover too.
                     if !in_taskbar {
@@ -806,4 +865,46 @@ fn tray_icon(bar: Bar, item: TrayItem, in_taskbar: bool) -> Div {
                 move || tray_lines(&lines_item, &entries),
             ))
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_drop_ends_the_drag_before_the_source_layer_closes() {
+        let (drag, source) = create_root(|| TrayDrag {
+            id: "last".into(),
+            dropped: signal(false),
+        });
+        let retained = drag.clone();
+        assert!(retained.active());
+        assert_eq!(drag.finish(), "last");
+        assert_eq!(arrow_state(false, retained.active()), Arrow::Absent);
+        source.dispose();
+        assert!(!retained.active());
+    }
+
+    #[test]
+    fn last_hidden_icon_returns_to_the_bar() {
+        let mut settings = Settings {
+            tray_shown: vec!["a".into(), "b".into(), "c".into()],
+            ..Settings::default()
+        };
+        let state = |s: &Settings, dragging| {
+            let ids = ["a", "b", "c", "d"];
+            let hidden = ids.iter().any(|id| !visible_with(s, id, ids.len()));
+            arrow_state(hidden, dragging)
+        };
+        assert_eq!(state(&settings, false), Arrow::OpenOverflow);
+        settings.tray_shown.push("d".into());
+        assert_eq!(state(&settings, true), Arrow::DropOnly);
+        assert_eq!(state(&settings, false), Arrow::Absent);
+        settings
+            .tray_hidden
+            .push(settings.tray_shown.pop().unwrap());
+        assert_eq!(state(&settings, false), Arrow::OpenOverflow);
+        settings.tray_show_all = true;
+        assert_eq!(state(&settings, false), Arrow::Absent);
+    }
 }

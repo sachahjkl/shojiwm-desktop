@@ -20,9 +20,14 @@ pub(super) fn jump_list(
     anchor: NodeRef,
 ) -> Show {
     let open = bar.jump_list;
+    let closing = key.clone();
     popup_menu(
         move || open.with(|j| j.as_deref() == Some(key.as_str())),
-        move || bar.jump_list.set(None),
+        move || {
+            if open.get_untracked().as_deref() == Some(&closing) {
+                open.set(None);
+            }
+        },
         untrack(|| bar_menu_options(anchor)),
         move || {
             untrack(|| group.get())

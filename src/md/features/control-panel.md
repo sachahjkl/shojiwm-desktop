@@ -10,6 +10,10 @@ home page shows the categories in two columns when the window is wide enough, el
 
 ## Design
 
+- **The taskbar owns the list of notification icons and their visibility rules.** The panel
+  lists only icons the taskbar can place. Counting the separate Bluetooth applet changed the
+  default for other icons and offered a checkbox that had no effect.
+  Each running item has its own row, but instances of one program share a visibility setting.
 - **The first size comes from the screen.** The window opens at 1000 × 680 logical pixels, at
   most 90 % of the main screen's width and 85 % of its height less the taskbar, and at least its
   minimum size. 1000 pixels show the home page in two columns: the pane of links (210), the

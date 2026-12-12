@@ -668,20 +668,33 @@ fn task_button(bar: Bar, row: Row, key: String) -> Div {
     let hover_bar = bar.clone();
     let hover_key = key.clone();
     let hover_cancel = cancel_rest.clone();
+    {
+        let bar = bar.clone();
+        let key = key.clone();
+        on_cleanup(move || {
+            if bar.button_inside.is_alive() {
+                leave(&bar, &key);
+            }
+            if bar.jump_list.is_alive() && bar.jump_list.get_untracked().as_deref() == Some(&key) {
+                bar.jump_list.set(None);
+            }
+        });
+    }
     let on_hover = move |inside: bool| {
         hover_cancel();
-        if inside && untrack(|| count.get()) > 0 {
+        if inside && untrack(|| count.get() > 0 && !reordering.get()) {
             let bar = hover_bar.clone();
-            let key = hover_key.clone();
-            bar.button_inside.set(Some(key.clone()));
+            let Some(visit) = bar.enter_button(&hover_key) else {
+                return;
+            };
             // Thumbnails already open go over to this button at once, as on Windows 7.
             if untrack(|| bar.preview.with(Option::is_some)) {
-                bar.show_preview(key, center());
+                bar.preview_on_hover(&visit, || Some(center()));
                 return;
             }
             let wait = Duration::from_millis(untrack(|| theme().thumb_delay) as u64);
             rest.set(Some(set_timeout(wait, move || {
-                bar.show_preview(key, center())
+                bar.preview_on_hover(&visit, || (!untrack(idle)).then(center));
             })));
         } else if !inside {
             leave(&hover_bar, &hover_key);
@@ -791,13 +804,12 @@ fn task_button(bar: Bar, row: Row, key: String) -> Div {
                 crate::start_menu::close();
                 // The thumbnails' delayed opening too: it would open them over the jump list.
                 menu_cancel();
-                menu_bar.preview.set(None);
-                menu_bar.tray_menu.set(None);
                 let again =
                     menu_bar.jump_list.get_untracked().as_deref() == Some(menu_key.as_str());
-                menu_bar
-                    .jump_list
-                    .set(if again { None } else { Some(menu_key.clone()) });
+                menu_bar.close_popups();
+                if !again {
+                    menu_bar.jump_list.set(Some(menu_key.clone()));
+                }
             }
         })
         .on_click(move |e| {
@@ -811,8 +823,7 @@ fn task_button(bar: Bar, row: Row, key: String) -> Div {
                 }
             } else if g.windows.len() > 1 {
                 // The pointer came in while the program had no window, which did not count.
-                click_bar.button_inside.set(Some(click_key.clone()));
-                click_bar.show_preview(click_key.clone(), center());
+                click_bar.preview_on_click(click_key.clone(), center());
             } else {
                 activate_group(&g);
             }

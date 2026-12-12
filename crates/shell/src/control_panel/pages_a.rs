@@ -7,13 +7,14 @@ use super::{heading, note, sub_heading};
 use crate::paths::asset;
 use crate::settings::{Settings, change, settings};
 use crate::sun::{SunDay, choose_mode};
+use crate::taskbar::{set_tray_visible, tray_items, tray_visible};
 use crate::theme::{corner, field_radius, is_kernel, parse_hex, scheme, theme};
 use crate::ui::{
     cp_button, cp_check, cp_combo, cp_link, cp_radio, font, label_text, shell_icon,
     vertical_gradient,
 };
 use anti_webui::prelude::*;
-use anti_webui::shell::prelude::{LocalTime, TrayItem, tray};
+use anti_webui::shell::prelude::{LocalTime, TrayItem};
 use std::rc::Rc;
 
 // ----- helpers ---------------------------------------------------------------------------------
@@ -1122,74 +1123,27 @@ pub fn taskbar_page() -> Div {
 
 // ----- notification area icons -----------------------------------------------------------------
 
-/// Up to this many notification-area icons, the ones with no choice made show on the taskbar;
-/// beyond it they wait in the popover (Settings.qml's `trayShownByDefault`).
-const TRAY_SHOWN_BY_DEFAULT: usize = 3;
 /// The size of an icon in the list, and the width of its name.
 const TRAY_ICON_SIZE: f32 = 20.0;
 const TRAY_NAME_WIDTH: f32 = 260.0;
 /// How faint the list is while every icon shows anyway.
 const OVERRIDDEN_OPACITY: f32 = 0.5;
 
-/// Whether a notification-area icon shows on the taskbar, or only in the popover of hidden
-/// icons: the choice made for it, else shown while there are few icons.
-fn tray_visible(id: &str) -> bool {
-    let (all, shown, hidden) = settings().with(|s| {
-        (
-            s.tray_show_all,
-            s.tray_shown.iter().any(|x| x == id),
-            s.tray_hidden.iter().any(|x| x == id),
-        )
-    });
-    if all || shown {
-        return true;
-    }
-    if hidden {
-        return false;
-    }
-    tray().items().len() <= TRAY_SHOWN_BY_DEFAULT
-}
-
-/// Shows the icon `id` on the taskbar, or puts it in the popover. Hiding one while every icon
-/// is shown keeps the others shown, now by choice.
-fn set_tray_visible(id: &str, on: bool) {
-    let others: Vec<String> = tray()
-        .items()
-        .into_iter()
-        .map(|item| item.id)
-        .filter(|other| other != id)
-        .collect();
-    change(|s| {
-        if !on && s.tray_show_all {
-            s.tray_shown = others;
-            s.tray_show_all = false;
-        }
-        s.tray_shown = Settings::with_member(&s.tray_shown, id, on);
-        s.tray_hidden = Settings::with_member(&s.tray_hidden, id, !on);
-    });
-}
-
 /// "Select which icons appear on the taskbar": a line for each icon of the notification area.
 pub fn notifications_page() -> Div {
     page(10.0)
         .child(heading("Select which icons appear on the taskbar"))
         .child(wide_note(
-            "An icon left off the taskbar waits in the popover the arrow beside the clock \
-             opens. A program that starts later puts its icon there until you choose \
-             otherwise.",
+            "To see hidden icons, select the arrow next to the clock.",
         ))
         .child(cp_check(
             "Always show all icons on the taskbar",
             setting(|s| s.tray_show_all, |s, v| s.tray_show_all = v),
         ))
         .child(div().flex_none().h(4.0))
-        .child(for_each(
-            || tray().items(),
-            |item: &TrayItem| item.id.clone(),
-            tray_line,
-        ))
+        .child(for_each(tray_items, TrayItem::key, tray_line))
         .child(show(
-            || tray().items().is_empty(),
+            || tray_items().is_empty(),
             || wide_note("No program has an icon in the notification area now."),
         ))
 }

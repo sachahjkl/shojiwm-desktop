@@ -22,6 +22,7 @@ mod tray;
 
 pub use media::media_controls;
 pub(crate) use thumbnails::live_picture;
+pub(crate) use tray::{items as tray_items, set_tray_visible, tray_visible};
 
 use crate::apps::WindowGroup;
 use crate::settings::{change, motion, settings};
@@ -73,7 +74,7 @@ pub(crate) struct Bar {
     /// thumbnails, which must stay while it is open.
     pub card_menu: Signal<bool>,
     /// The key of the button with windows the pointer is on.
-    pub button_inside: Signal<Option<String>>,
+    pub button_inside: Signal<Option<Rc<str>>>,
     /// The key of the button whose jump list is open.
     pub jump_list: Signal<Option<String>>,
     /// The bar's own right-click menu open ("taskbar" or "desktop"), and where.
@@ -97,11 +98,11 @@ pub(crate) struct Bar {
 }
 
 impl Bar {
-    fn new(output: Output) -> Self {
+    fn new(output: Output, groups: Memo<Vec<WindowGroup>>) -> Self {
         Self {
             name: output.name.clone(),
             output,
-            groups: memo(crate::apps::window_groups),
+            groups,
             preview: signal(None),
             preview_inside: signal(false),
             card_menu: signal(false),
@@ -123,6 +124,7 @@ impl Bar {
     /// Closes every popup of the bar, the notification area's panels too: one at a time.
     pub fn close_popups(&self) {
         crate::status::close_popups();
+        self.button_inside.set(None);
         self.preview.set(None);
         self.jump_list.set(None);
         self.context_menu.set(None);
@@ -141,9 +143,7 @@ impl Bar {
 
     /// A menu, a panel or the thumbnails of the bar are open: an auto-hidden bar stays up.
     fn busy(&self) -> bool {
-        crate::start_menu::is_open_on(&self.name)
-            || self.preview.with(Option::is_some)
-            || self.popup_open()
+        self.preview.with(Option::is_some) || self.menu_open()
     }
 
     /// The bar is on the screen, not slid away.
@@ -154,10 +154,46 @@ impl Bar {
             || self.busy()
     }
 
-    /// Shows the thumbnails of the button `key`, whose middle is at `center`.
-    pub fn show_preview(&self, key: String, center: f32) {
-        self.jump_list.set(None);
-        self.tray_menu.set(None);
+    fn menu_open(&self) -> bool {
+        self.popup_open() || crate::start_menu::is_open_on(&self.name)
+    }
+
+    fn enter_button(&self, key: &str) -> Option<Rc<str>> {
+        if self.hover_blocked() {
+            return None;
+        }
+        let visit = Rc::<str>::from(key);
+        self.button_inside.set(Some(visit.clone()));
+        Some(visit)
+    }
+
+    fn hover_blocked(&self) -> bool {
+        untrack(|| self.menu_open() || self.card_menu.get())
+    }
+
+    fn preview_on_hover(&self, visit: &Rc<str>, center: impl FnOnce() -> Option<f32>) {
+        // A timer already in the due batch can outlive cancellation and a second visit.
+        if !self.button_inside.is_alive() {
+            return;
+        }
+        let current = self
+            .button_inside
+            .with_untracked(|now| now.as_ref().is_some_and(|key| Rc::ptr_eq(key, visit)));
+        if current && !self.hover_blocked() {
+            if let Some(center) = center() {
+                self.preview.set(Some(Preview {
+                    key: visit.to_string(),
+                    center,
+                }));
+            } else {
+                self.button_inside.set(None);
+            }
+        }
+    }
+
+    fn preview_on_click(&self, key: String, center: f32) {
+        self.close_popups();
+        self.button_inside.set(Some(Rc::from(key.as_str())));
         self.preview.set(Some(Preview { key, center }));
     }
 
@@ -166,6 +202,13 @@ impl Bar {
     /// is open. Call it from the bar's own layer: its timer lives there, not in the thumbnails'
     /// layer, which closes.
     fn hide_preview_when_left(&self) {
+        let bar = self.clone();
+        effect(move || {
+            if bar.menu_open() {
+                bar.button_inside.set(None);
+                bar.preview.set(None);
+            }
+        });
         let bar = self.clone();
         let left = memo(move || {
             bar.preview.with(Option::is_some)
@@ -177,7 +220,11 @@ impl Bar {
         effect(move || {
             if left.get() {
                 // Owned by this run: the pointer coming back reruns the effect and cancels it.
-                set_timeout(HIDE_THUMBNAILS, move || preview.set(None));
+                set_timeout(HIDE_THUMBNAILS, move || {
+                    if left.get() {
+                        preview.set(None);
+                    }
+                });
             }
         });
     }
@@ -260,7 +307,7 @@ fn bar_anchor() -> Anchor {
 /// screen's, in a `for_each_output`).
 pub fn open(output: Output) {
     install();
-    let bar = Bar::new(output.clone());
+    let bar = Bar::new(output.clone(), memo(crate::apps::window_groups));
     BARS.with(|bars| bars.borrow_mut().push(bar.clone()));
     {
         let name = bar.name.clone();
@@ -679,4 +726,61 @@ fn show_desktop(bar: Bar) -> Div {
             bar.close_popups();
             show_the_desktop();
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_bar() -> Bar {
+        let output = Output {
+            name: "test".into(),
+            ..Output::default()
+        };
+        let bar = Bar::new(output, memo(Vec::new));
+        bar.hide_preview_when_left();
+        bar
+    }
+
+    #[test]
+    fn jump_list_invalidates_pending_hover_even_after_return() {
+        let (_, root) = create_root(|| {
+            let bar = test_bar();
+            let old = bar.enter_button("a").unwrap();
+            bar.jump_list.set(Some("a".into()));
+            assert!(bar.enter_button("b").is_none());
+            bar.preview_on_hover(&old, || panic!("stale anchor"));
+            assert_eq!(bar.jump_list.get().as_deref(), Some("a"));
+            bar.jump_list.set(None);
+            bar.preview_on_hover(&old, || panic!("menu closed"));
+            let new = bar.enter_button("a").unwrap();
+            bar.preview_on_hover(&old, || panic!("different visit"));
+            assert!(bar.preview.get().is_none());
+            bar.preview_on_hover(&new, || Some(32.0));
+            assert_eq!(bar.preview.get().unwrap().center, 32.0);
+        });
+        root.dispose();
+    }
+
+    #[test]
+    fn click_switches_groups_but_hover_respects_menus() {
+        let (_, root) = create_root(|| {
+            let bar = test_bar();
+            bar.jump_list.set(Some("a".into()));
+            bar.preview_on_click("b".into(), 24.0);
+            assert!(bar.jump_list.get().is_none());
+            assert_eq!(bar.preview.get().unwrap().key, "b");
+            let next = bar.enter_button("c").unwrap();
+            bar.preview_on_hover(&next, || Some(48.0));
+            bar.card_menu.set(true);
+            assert!(bar.enter_button("b").is_none());
+            assert_eq!(bar.preview.get().unwrap().key, "c");
+            bar.card_menu.set(false);
+            bar.tray_menu.set(Some("icon".into()));
+            assert!(bar.preview.get().is_none());
+            bar.preview_on_hover(&next, || panic!("tray menu open"));
+            assert_eq!(bar.tray_menu.get().as_deref(), Some("icon"));
+        });
+        root.dispose();
+    }
 }
