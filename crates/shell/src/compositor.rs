@@ -258,6 +258,7 @@ pub fn share_settings() {
             json!({
                 "corners": s.snap_corners,
                 "columns": s.snap_columns,
+                "weights": s.column_weights,
                 "shake": s.shake_window,
                 "move": s.move_between_screens,
             })

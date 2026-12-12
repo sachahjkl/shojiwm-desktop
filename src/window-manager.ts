@@ -46,7 +46,7 @@ import {
   type GroupSnapshot,
 } from "./groups";
 import { frameMetrics } from "./themes/choice";
-import { cell, Shake } from "./placement";
+import { cell, columnAt, Shake } from "./placement";
 
 /** The frame rectangle of a window: the chrome, not the client surface. */
 export const WIN_RECT = createWindowState<ManagedWindowRect>("rect", {
@@ -330,7 +330,7 @@ export class FloatingWindowManager {
   private moveDrag: { id: string; base: Rect | null; shake: Shake } | null =
     null;
   private corners = true;
-  private columns = 3;
+  private columns = [5, 5, 5];
   private shake = false;
 
   public setPlacement(params: unknown): void {
@@ -338,7 +338,12 @@ export class FloatingWindowManager {
     const options = params as Record<string, unknown>;
     this.corners = options.corners !== false;
     const count = Number(options.columns);
-    this.columns = [0, 2, 3, 4, 5].includes(count) ? count : 3;
+    const length = [0, 2, 3, 4, 5].includes(count) ? count : 3;
+    const weights = Array.isArray(options.weights) ? options.weights : [];
+    this.columns = Array.from({ length }, (_, i) => {
+      const w = weights[i];
+      return Number.isInteger(w) && w >= 1 && w <= 10 ? w : 5;
+    });
     this.shake = options.shake === true;
     for (const [direction, step] of [
       ["Left", -1],
@@ -1055,16 +1060,11 @@ export class FloatingWindowManager {
         rect: cell(area, left ? 0 : 1, 2, bottom ? 1 : 0, 2),
       };
     }
-    if (bottom && this.columns > 0) {
-      const column = clamp(
-        Math.floor(((x - area.x) * this.columns) / area.width),
-        0,
-        this.columns - 1,
-      );
+    if (bottom && this.columns.length > 0) {
       return {
         kind: "cell",
         outputName,
-        rect: cell(area, column, this.columns),
+        rect: columnAt(area, x, this.columns),
       };
     }
 

@@ -2,7 +2,7 @@
 
 ## Now
 
-- **Window layout**: save custom zones and suggest windows for free space.
+- **Window layout**: suggest windows for free space.
 
 - **New pictures for the site**: the gallery shows the desktop before the GTK themes, the screen-share dialog and the folding thumbnails. Take them again in both looks.
 - **Screen sharing checked end to end**: share a screen and a window from a browser, through ShojiWM's portal and the desktop's own dialog, on a real session.

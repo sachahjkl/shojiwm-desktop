@@ -65,6 +65,7 @@ pub struct Settings {
     pub media_controls: bool,
     pub snap_corners: bool,
     pub snap_columns: i64,
+    pub column_weights: [u8; 5],
     pub shake_window: bool,
     pub window_effects: bool,
     pub move_between_screens: bool,
@@ -171,6 +172,7 @@ impl Default for Settings {
             media_controls: true,
             snap_corners: true,
             snap_columns: 3,
+            column_weights: [5; 5],
             shake_window: false,
             window_effects: true,
             move_between_screens: true,
@@ -265,6 +267,7 @@ const KEYS: &[&str] = &[
     "mediaControls",
     "snapCorners",
     "snapColumns",
+    "columnWeights",
     "shakeWindow",
     "windowEffects",
     "moveBetweenScreens",
@@ -383,6 +386,13 @@ impl Settings {
             snap_columns,
             i("snapColumns").filter(|n| matches!(*n, 0 | 2..=5))
         );
+        if let Some(weights) = obj.get("columnWeights").and_then(Value::as_array) {
+            for (slot, weight) in s.column_weights.iter_mut().zip(weights) {
+                if let Some(n @ 1..=10) = weight.as_u64() {
+                    *slot = n as u8;
+                }
+            }
+        }
         set!(shake_window, b("shakeWindow"));
         set!(window_effects, b("windowEffects"));
         set!(move_between_screens, b("moveBetweenScreens"));
@@ -484,6 +494,7 @@ impl Settings {
             "mediaControls": self.media_controls,
             "snapCorners": self.snap_corners,
             "snapColumns": self.snap_columns,
+            "columnWeights": self.column_weights,
             "shakeWindow": self.shake_window,
             "windowEffects": self.window_effects,
             "moveBetweenScreens": self.move_between_screens,

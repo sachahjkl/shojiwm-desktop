@@ -17,6 +17,21 @@ export function cell(
   };
 }
 
+export function columnAt(area: Rect, x: number, weights: number[]): Rect {
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  let sum = 0;
+  let left = 0;
+  for (const weight of weights) {
+    sum += weight;
+    const right = Math.round((area.width * sum) / total);
+    if (x < area.x + right || sum === total) {
+      return { ...area, x: area.x + left, width: right - left };
+    }
+    left = right;
+  }
+  return area;
+}
+
 export class Shake {
   private direction = 0;
   private turns = 0;

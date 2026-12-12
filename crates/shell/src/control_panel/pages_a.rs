@@ -42,6 +42,50 @@ fn option(
         )
 }
 
+fn column_editor() -> Div {
+    let count = memo(|| settings().with(|s| s.snap_columns as usize));
+    div().child(dyn_view(move || {
+        let n = count.get();
+        if n == 0 {
+            return div();
+        }
+        let weights = memo(|| settings().with(|s| s.column_weights));
+        let fraction =
+            move |i: usize| weights.with(|w| w[i] as f32 / w[..n].iter().sum::<u8>() as f32);
+        let mut preview = row(2.0);
+        let mut controls = page(5.0);
+        for i in 0..n {
+            preview = preview.child(div().h(42.0).dyn_style(move |s| {
+                s.w(420.0 * fraction(i))
+                    .bg(scheme().selection)
+                    .border(1.0)
+                    .border_color(scheme().selection_border)
+            }));
+            controls = controls.child(
+                row(10.0)
+                    .child(note(format!("Zone {}", i + 1)).w(60.0))
+                    .child(slider(
+                        230.0,
+                        move || (weights.get()[i] - 1) as f32 / 9.0,
+                        move |f| {
+                            change(|s| {
+                                s.column_weights[i] = 1 + (9.0 * f.clamp(0.0, 1.0)).round() as u8
+                            })
+                        },
+                    ))
+                    .child(super::note_text(move || {
+                        format!("{:.1}%", 100.0 * fraction(i))
+                    })),
+            );
+        }
+        page(8.0).child(preview).child(controls).child(
+            row(10.0).child(cp_button("Equal widths", || {
+                change(|s| s.column_weights = [5; 5])
+            })),
+        )
+    }))
+}
+
 pub fn placement_page() -> Div {
     page(18.0)
         .child(heading("Window Placement"))
@@ -73,6 +117,7 @@ pub fn placement_page() -> Div {
                     .w(100.0),
                 ),
         )
+        .child(column_editor())
         .child(option(
             "computer",
             "Move windows between screens",

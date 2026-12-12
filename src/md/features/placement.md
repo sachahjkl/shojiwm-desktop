@@ -1,5 +1,9 @@
 # Window placement
 
+Column widths are relative weights, not pixel counts. Keep five weights so
+turning the bottom edge off does not discard the layout. Use the same rounded
+edges for hit testing, preview and placement on each display.
+
 The thumbnail menu selects a window by its foreign toplevel identifier. Titles
 can coincide. Store opacity and the topmost flag on the window, not the app.
 Topmost windows keep their relative stack order below highlights and fullscreen.
