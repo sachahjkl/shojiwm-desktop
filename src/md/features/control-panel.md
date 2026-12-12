@@ -10,6 +10,11 @@ home page shows the categories in two columns when the window is wide enough, el
 
 ## Design
 
+- **Indicators report changes, not initial values.** Use the audio service for
+  the default devices and a cancellable worker for backlight and keyboard LEDs.
+  Leave the pointer and keyboard with the application. Follow power profile
+  changes through the shared D-Bus service while the power panel is open.
+
 - **Automatic display profiles apply on connection only.** Match all connectors,
   including disabled outputs, and check every requested mode before applying any.
   Keep the manual layout separate. A manual adjustment wins until the connector

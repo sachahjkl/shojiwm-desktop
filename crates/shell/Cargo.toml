@@ -15,6 +15,7 @@ anti-webui = { git = "https://github.com/sachahjkl/AntiWebUI.git", rev = "f11fc0
   "wayland-shell",
   "shell-network",
   "shell-battery",
+  "shell-power-profiles",
   "shell-bluetooth",
   "shell-media",
   "shell-notifications",

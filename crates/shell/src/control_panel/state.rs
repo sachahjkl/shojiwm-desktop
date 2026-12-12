@@ -154,6 +154,11 @@ pub struct Task {
 /// Every task the pages hold: the Control Panel's search box and the Start menu's find them.
 pub const TASKS: &[Task] = &[
     Task {
+        text: "Show on-screen indicators",
+        page: "notifications",
+        words: "osd volume microphone mute audio output brightness caps lock",
+    },
+    Task {
         text: "Change night light and individual screen backgrounds",
         page: "background",
         words: "warm tint sunset sunrise temperature wallpaper panorama display monitor folder slideshow",

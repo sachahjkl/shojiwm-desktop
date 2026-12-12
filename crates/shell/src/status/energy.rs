@@ -1,7 +1,5 @@
 use super::*;
 use crate::ui::{cp_button, ink_asset, popup_frame, section_title, shell_tooltip};
-use serde_json::Value;
-use std::process::Command;
 
 fn summary() -> String {
     let b = battery();
@@ -40,64 +38,19 @@ fn settings() {
     crate::control_panel::open_page("notifications");
 }
 
-const SERVICE: &str = "org.freedesktop.UPower.PowerProfiles";
-const PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
-
-fn profile_call(method: &str, args: &[&str]) -> Result<Value, String> {
-    let out = Command::new("busctl")
-        .args([
-            "--system",
-            "--timeout=4s",
-            "--json=short",
-            method,
-            SERVICE,
-            PATH,
-            SERVICE,
-        ])
-        .args(args)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().into());
-    }
-    if method == "set-property" {
-        return Ok(Value::Null);
-    }
-    serde_json::from_slice::<Value>(&out.stdout)
-        .map(|v| v["data"].clone())
-        .map_err(|e| e.to_string())
-}
-
 fn profiles() -> Div {
-    let active = signal(String::new());
-    let choices = signal(Vec::<String>::new());
+    let service = power_profiles();
     let message = signal(String::new());
-    let owner = Owner::current();
-    crate::background::off_thread(
-        || {
-            let list = profile_call("get-property", &["Profiles"]).ok()?;
-            let current = profile_call("get-property", &["ActiveProfile"]).ok()?;
-            let names = list
-                .as_array()?
-                .iter()
-                .filter_map(|row| row["Profile"]["data"].as_str().map(String::from))
-                .collect::<Vec<_>>();
-            Some((names, current.as_str()?.to_owned()))
-        },
-        move |result| {
-            if let Some((names, current)) = result {
-                choices.set(names);
-                active.set(current);
-            }
-        },
-    );
     div()
         .flex()
         .flex_col()
-        .gap(6.0)
+        .gap(5.0)
         .child(dyn_view(move || {
             let mut list = div().flex().flex_col().gap(5.0);
-            for name in choices.get() {
+            if !service.available() {
+                return list;
+            }
+            for name in service.profiles() {
                 let id = name.clone();
                 let label = match name.as_str() {
                     "power-saver" => "Power saver",
@@ -108,28 +61,19 @@ fn profiles() -> Div {
                 .to_owned();
                 list = list.child(cp_button(
                     move || {
-                        if active.get() == id {
+                        if service.active() == id {
                             format!("✓ {label}")
                         } else {
                             label.clone()
                         }
                     },
                     move || {
-                        if !message.get_untracked().is_empty() {
-                            message.set(String::new());
-                        }
-                        let name = name.clone();
-                        crate::background::off_thread_in(
-                            owner,
-                            move || {
-                                profile_call("set-property", &["ActiveProfile", "s", &name])?;
-                                profile_call("get-property", &["ActiveProfile"])
-                            },
-                            move |result| match result {
-                                Ok(v) => active.set(v.as_str().unwrap_or_default().into()),
-                                Err(e) => message.set(e),
-                            },
-                        );
+                        message.set(String::new());
+                        service.set_active(&name).then(move |result| {
+                            if let Err(e) = result {
+                                message.set(e.to_string());
+                            }
+                        });
                     },
                 ));
             }

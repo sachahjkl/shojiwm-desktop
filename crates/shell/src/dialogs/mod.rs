@@ -12,6 +12,7 @@ mod admin_menu;
 mod alt_tab;
 mod close_group;
 mod frame;
+mod indicators;
 mod run;
 mod screen_saver;
 mod screen_share;
@@ -205,8 +206,16 @@ pub fn install() {
         }
     });
     run::follow(|| slot(&RUN_ON).with(|on| !on.is_empty()));
+    let indicator = indicators::install(saver_wanted);
     for_each_output(move |output| {
         let name = output.name.clone();
+
+        layer_while(
+            &output,
+            move || indicator.with(Option::is_some),
+            || overlay_layer().input_region(InputRegion::Empty),
+            move |_| indicators::view(indicator),
+        );
 
         let here = name.clone();
         layer_while(
