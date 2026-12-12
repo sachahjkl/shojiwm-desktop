@@ -56,6 +56,10 @@ pub struct Settings {
     pub quick_look: bool,
     pub recycle_view: bool,
     pub file_search: bool,
+    pub snap_corners: bool,
+    pub snap_columns: i64,
+    pub shake_window: bool,
+    pub move_between_screens: bool,
     /// "aero" or "kernel".
     pub theme: String,
     /// The programs the desktop starts, by key (terminal, fileManager, taskManager, clipboard,
@@ -146,6 +150,10 @@ impl Default for Settings {
             quick_look: true,
             recycle_view: true,
             file_search: true,
+            snap_corners: true,
+            snap_columns: 3,
+            shake_window: false,
+            move_between_screens: true,
             theme: "kernel".into(),
             programs: Map::new(),
             animation_speed: 1.0,
@@ -224,6 +232,10 @@ const KEYS: &[&str] = &[
     "quickLook",
     "recycleView",
     "fileSearch",
+    "snapCorners",
+    "snapColumns",
+    "shakeWindow",
+    "moveBetweenScreens",
     "theme",
     "programs",
     "animationSpeed",
@@ -323,6 +335,13 @@ impl Settings {
         set!(quick_look, b("quickLook"));
         set!(recycle_view, b("recycleView"));
         set!(file_search, b("fileSearch"));
+        set!(snap_corners, b("snapCorners"));
+        set!(
+            snap_columns,
+            i("snapColumns").filter(|n| matches!(*n, 0 | 2..=5))
+        );
+        set!(shake_window, b("shakeWindow"));
+        set!(move_between_screens, b("moveBetweenScreens"));
         set!(theme, st("theme"));
         set!(programs, m("programs"));
         set!(animation_speed, f("animationSpeed"));
@@ -408,6 +427,10 @@ impl Settings {
             "quickLook": self.quick_look,
             "recycleView": self.recycle_view,
             "fileSearch": self.file_search,
+            "snapCorners": self.snap_corners,
+            "snapColumns": self.snap_columns,
+            "shakeWindow": self.shake_window,
+            "moveBetweenScreens": self.move_between_screens,
             "theme": self.theme,
             "programs": self.programs,
             "animationSpeed": self.animation_speed,

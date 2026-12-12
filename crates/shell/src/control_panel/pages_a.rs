@@ -19,25 +19,72 @@ use std::rc::Rc;
 
 // ----- helpers ---------------------------------------------------------------------------------
 
-pub fn files_page() -> Div {
-    let option =
-        |icon: &'static str, label: &'static str, binding: Binding<bool>, help: &'static str| {
+fn option(
+    icon: &'static str,
+    label: &'static str,
+    binding: Binding<bool>,
+    help: &'static str,
+) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .gap(12.0)
+        .child(shell_icon(icon, 32.0))
+        .child(
             div()
+                .flex_1()
+                .min_w(0.0)
                 .flex()
-                .flex_row()
-                .gap(12.0)
-                .child(shell_icon(icon, 32.0))
+                .flex_col()
+                .gap(4.0)
+                .child(cp_check(label, binding))
+                .child(note(help)),
+        )
+}
+
+pub fn placement_page() -> Div {
+    page(18.0)
+        .child(heading("Window Placement"))
+        .child(option(
+            "display",
+            "Snap to quarters at screen corners",
+            setting(|s| s.snap_corners, |s, v| s.snap_corners = v),
+            "Drag a window to a corner. Release it when the preview fits.",
+        ))
+        .child(
+            row(12.0)
+                .child(shell_icon("control-panel", 32.0))
+                .child(note("Columns along the bottom edge:"))
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w(0.0)
-                        .flex()
-                        .flex_col()
-                        .gap(4.0)
-                        .child(cp_check(label, binding))
-                        .child(note(help)),
-                )
-        };
+                    cp_combo(
+                        labels(&["Off", "Two", "Three", "Four", "Five"]),
+                        choice(
+                            vec![0, 2, 3, 4, 5],
+                            |s| s.snap_columns,
+                            |s, v| s.snap_columns = v,
+                        ),
+                    )
+                    .w(100.0),
+                ),
+        )
+        .child(option(
+            "computer",
+            "Move windows between screens",
+            setting(
+                |s| s.move_between_screens,
+                |s, v| s.move_between_screens = v,
+            ),
+            "Press Super+Shift+Left or Super+Shift+Right to move the active window.",
+        ))
+        .child(option(
+            "run",
+            "Shake a title bar to minimize other windows",
+            setting(|s| s.shake_window, |s, v| s.shake_window = v),
+            "Shake it again or press Super+Home to bring them back.",
+        ))
+}
+
+pub fn files_page() -> Div {
     div()
         .flex()
         .flex_col()

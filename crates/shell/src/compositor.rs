@@ -237,6 +237,16 @@ pub fn share_settings() {
         let square = settings().with(|s| s.square_corners);
         json!({ "square": square })
     });
+    share("placement", || {
+        settings().with(|s| {
+            json!({
+                "corners": s.snap_corners,
+                "columns": s.snap_columns,
+                "shake": s.shake_window,
+                "move": s.move_between_screens,
+            })
+        })
+    });
     share("tabs", || {
         let (everywhere, terminal) = settings().with(|s| (s.tabs_everywhere, s.terminal_tabs));
         json!({ "everywhere": everywhere, "terminal": terminal })

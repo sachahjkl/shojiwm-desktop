@@ -35,6 +35,7 @@ const CATEGORIES: &[Category] = &[
             ("Choose light or dark", "appearance"),
             ("Change desktop background", "background"),
             ("Taskbar and Start menu", "taskbar"),
+            ("Arrange windows on your screens", "placement"),
             ("Notification area icons", "notifications"),
         ],
     },

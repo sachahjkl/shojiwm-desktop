@@ -45,6 +45,7 @@ import {
   type GroupSnapshot,
 } from "./groups";
 import { frameMetrics } from "./themes/choice";
+import { cell, Shake } from "./placement";
 
 /** The frame rectangle of a window: the chrome, not the client surface. */
 export const WIN_RECT = createWindowState<ManagedWindowRect>("rect", {
@@ -61,10 +62,10 @@ export const WIN_FULLSCREEN_RECT = createWindowState<ManagedWindowRect | null>(
   { default: null },
 );
 /** The side the window is snapped to with Aero Snap, or null. */
-export const WIN_SNAPPED = createWindowState<"left" | "right" | null>(
-  "snapped",
-  { default: null },
-);
+type Placement = "left" | "right" | "cell";
+export const WIN_SNAPPED = createWindowState<Placement | null>("snapped", {
+  default: null,
+});
 export const WIN_MINIMIZED = createWindowState<boolean>("minimized", {
   default: false,
 });
@@ -106,7 +107,7 @@ const TAB_DRAG_PX = 6;
 const DETACH_OFFSET_PX = 32;
 
 /** Where a dragged window would land. */
-export type SnapZoneKind = "maximize" | "left" | "right";
+export type SnapZoneKind = "maximize" | Placement;
 
 export interface SnapZone {
   kind: SnapZoneKind;
@@ -226,7 +227,7 @@ interface WindowSnapshot {
   rect: Rect;
   restoreRect: Rect | null;
   fullscreenRect: Rect | null;
-  snapped: "left" | "right" | null;
+  snapped: Placement | null;
   minimized: boolean;
   maximized: boolean;
   fullscreen: boolean;
@@ -319,7 +320,33 @@ export class FloatingWindowManager {
    * `base` stays null for a maximised window until the pointer moves past
    * a click: a click on its caption bar leaves it maximised.
    */
-  private moveDrag: { id: string; base: Rect | null } | null = null;
+  private moveDrag: { id: string; base: Rect | null; shake: Shake } | null =
+    null;
+  private corners = true;
+  private columns = 3;
+  private shake = false;
+
+  public setPlacement(params: unknown): void {
+    if (!params || typeof params !== "object") return;
+    const options = params as Record<string, unknown>;
+    this.corners = options.corners !== false;
+    const count = Number(options.columns);
+    this.columns = [0, 2, 3, 4, 5].includes(count) ? count : 3;
+    this.shake = options.shake === true;
+    for (const [direction, step] of [
+      ["Left", -1],
+      ["Right", 1],
+    ] as const) {
+      COMPOSITOR.key.bind(
+        "window-to-" + direction.toLowerCase() + "-output",
+        options.move === false ? "VoidSymbol" : "Super+Shift+" + direction,
+        () => {
+          const window = this.focusedWindow();
+          if (window) this.moveToOutput(window, step);
+        },
+      );
+    }
+  }
   /** The last caption press that neither moved nor dragged the window. */
   private lastCaptionClick: {
     id: string;
@@ -876,6 +903,7 @@ export class FloatingWindowManager {
       window.focus();
       this.moveDrag = {
         id: window.id,
+        shake: new Shake(),
         base: window.state[WIN_MAXIMIZED]() ? null : this.moveBaseRect(event),
       };
     }
@@ -909,6 +937,13 @@ export class FloatingWindowManager {
     }
 
     const top = base.y + (event.currentRect.y - event.startRect.y);
+    if (this.shake && event.source === "ssd") {
+      drag.shake.move(
+        event.currentPointer.x,
+        event.currentPointer.y,
+        event.timestamp,
+      );
+    }
     window.state[WIN_RECT].set({
       x: base.x + (event.currentRect.x - event.startRect.x),
       y: top,
@@ -934,7 +969,9 @@ export class FloatingWindowManager {
         // The whole group goes over, in its order, the dragged window shown.
         this.dropInto(this.groups.membersPeek(window.id), drop, window);
       } else if (zone) {
-        this.applySnap(window, zone.kind);
+        this.applySnap(window, zone);
+      } else if (this.shake && drag.shake.ready()) {
+        this.toggleOthers(window);
       }
     }
   }
@@ -994,28 +1031,41 @@ export class FloatingWindowManager {
 
     const x = event.currentPointer.x;
     const y = event.currentPointer.y;
-    const halfWidth = Math.round(area.width / 2);
+    const left = x <= screen.x + SNAP_EDGE_PX;
+    const right = x >= screen.x + screen.width - SNAP_EDGE_PX;
+    const bottom = y >= screen.y + screen.height - SNAP_EDGE_PX;
+    if (
+      this.corners &&
+      (left || right) &&
+      (bottom || y <= screen.y + SNAP_EDGE_PX)
+    ) {
+      return {
+        kind: "cell",
+        outputName,
+        rect: cell(area, left ? 0 : 1, 2, bottom ? 1 : 0, 2),
+      };
+    }
+    if (bottom && this.columns > 0) {
+      const column = clamp(
+        Math.floor(((x - area.x) * this.columns) / area.width),
+        0,
+        this.columns - 1,
+      );
+      return {
+        kind: "cell",
+        outputName,
+        rect: cell(area, column, this.columns),
+      };
+    }
 
     if (top <= area.y || y <= screen.y + SNAP_EDGE_PX) {
       return { kind: "maximize", outputName, rect: area };
     }
-    if (x <= screen.x + SNAP_EDGE_PX) {
+    if (left || right) {
       return {
-        kind: "left",
+        kind: left ? "left" : "right",
         outputName,
-        rect: { x: area.x, y: area.y, width: halfWidth, height: area.height },
-      };
-    }
-    if (x >= screen.x + screen.width - SNAP_EDGE_PX) {
-      return {
-        kind: "right",
-        outputName,
-        rect: {
-          x: area.x + area.width - halfWidth,
-          y: area.y,
-          width: halfWidth,
-          height: area.height,
-        },
+        rect: cell(area, left ? 0 : 1, 2),
       };
     }
     return null;
@@ -1026,18 +1076,27 @@ export class FloatingWindowManager {
     if (current === zone) {
       return;
     }
-    if (current && zone && current.kind === zone.kind) {
+    if (
+      current &&
+      zone &&
+      current.kind === zone.kind &&
+      current.outputName === zone.outputName &&
+      current.rect.x === zone.rect.x &&
+      current.rect.y === zone.rect.y &&
+      current.rect.width === zone.rect.width &&
+      current.rect.height === zone.rect.height
+    ) {
       return;
     }
     this.snapPreview.set(zone);
   }
 
-  private applySnap(window: WaylandWindow, kind: SnapZoneKind): void {
-    if (kind === "maximize") {
+  private applySnap(window: WaylandWindow, zone: SnapZone): void {
+    if (zone.kind === "maximize") {
       this.setMaximized(window, true);
       return;
     }
-    this.snap(window, kind);
+    this.snap(window, zone.kind, zone.outputName, zone.rect);
   }
 
   /**
@@ -1243,8 +1302,9 @@ export class FloatingWindowManager {
    */
   public snap(
     window: WaylandWindow,
-    side: "left" | "right",
+    side: Placement,
     outputName: string | undefined = this.outputOf(window),
+    preview?: Rect,
   ): void {
     const area = this.workArea(outputName);
     if (!area) {
@@ -1257,13 +1317,9 @@ export class FloatingWindowManager {
         snapshotRect(window.state[WIN_RECT]()),
       );
     }
-    const width = Math.round(area.width / 2);
-    window.state[WIN_RECT].set({
-      x: side === "left" ? area.x : area.x + area.width - width,
-      y: area.y,
-      width,
-      height: area.height,
-    });
+    window.state[WIN_RECT].set(
+      preview ?? cell(area, side === "left" ? 0 : 1, 2),
+    );
     window.state[WIN_SNAPPED].set(side);
     if (outputName) {
       this.currentOutput = outputName;

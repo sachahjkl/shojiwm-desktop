@@ -81,6 +81,11 @@ pub const PAGES: &[Page] = &[
         category: "Hardware and Sound",
     },
     Page {
+        key: "placement",
+        title: "Window Placement",
+        category: "Appearance and Personalization",
+    },
+    Page {
         key: "files",
         title: "Files and Folders",
         category: "Files and Folders",
@@ -110,6 +115,7 @@ pub const PAGES: &[Page] = &[
 /// The pages the pane of links lists, in its order.
 pub const SIDE_PAGES: &[&str] = &[
     "appearance",
+    "placement",
     "background",
     "display",
     "lockscreen",
@@ -147,6 +153,11 @@ pub struct Task {
 
 /// Every task the pages hold: the Control Panel's search box and the Start menu's find them.
 pub const TASKS: &[Task] = &[
+    Task {
+        text: "Arrange windows on your screens",
+        page: "placement",
+        words: "shake minimize snap corners grid thirds quarters columns layout move monitors shortcut",
+    },
     Task {
         text: "Preview files with Space",
         page: "files",

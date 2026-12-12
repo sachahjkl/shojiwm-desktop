@@ -2,7 +2,7 @@
 
 ## Now
 
-- **Window layout**: snap to quarters, thirds and custom zones. Suggest windows for free space and move windows between screens.
+- **Window layout**: save custom zones and suggest windows for free space.
 - **Screens**: switch projection modes with Super+P and remember each monitor layout. Set a panorama, separate slideshows and scheduled night light.
 - **Removable drives**: show free space and mount, unmount or eject a drive from the taskbar.
 
@@ -12,7 +12,7 @@
 
 ## Next
 
-- **Window controls**: add Shake, Flip 3D, virtual desktops, always on top, opacity and interactive previews. Restore groups and placement at sign-in.
+- **Window controls**: add Flip 3D, virtual desktops, always on top, opacity and interactive previews. Restore groups and placement at sign-in.
 - **Status panels**: show power profiles, microphone and camera use, network rates and media controls. Add presentation mode and indicators for volume, brightness, microphone, output and Caps Lock.
 - **Transfers**: group file operations, downloads and archives. Send and receive Bluetooth files with confirmation.
 - **Taskbar folders**: browse pinned folders and raise a window when a file hovers over its button.

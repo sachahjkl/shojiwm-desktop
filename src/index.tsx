@@ -322,16 +322,7 @@ COMPOSITOR.key.bind(
   "Super+Down",
   withFocused((window) => WINDOWS.restoreOrMinimize(window)),
 );
-COMPOSITOR.key.bind(
-  "window-to-left-output",
-  "Super+Shift+Left",
-  withFocused((window) => WINDOWS.moveToOutput(window, -1)),
-);
-COMPOSITOR.key.bind(
-  "window-to-right-output",
-  "Super+Shift+Right",
-  withFocused((window) => WINDOWS.moveToOutput(window, 1)),
-);
+WINDOWS.setPlacement({});
 // The tabs of a group (src/groups.ts): the next, the one before, and the
 // shown one out of its group.
 COMPOSITOR.key.bind(

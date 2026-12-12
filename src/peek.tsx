@@ -177,6 +177,10 @@ export function createPeek(manager: FloatingWindowManager): Peek {
     );
     return true;
   });
+  setting("placement", (params) => {
+    manager.setPlacement(params);
+    return true;
+  });
   setting("tabs", (params) => {
     setTabSettings(params);
     return true;
