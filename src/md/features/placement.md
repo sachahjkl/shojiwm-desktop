@@ -1,5 +1,10 @@
 # Window placement
 
+The thumbnail menu selects a window by its foreign toplevel identifier. Titles
+can coincide. Store opacity and the topmost flag on the window, not the app.
+Topmost windows keep their relative stack order below highlights and fullscreen.
+Disabling the controls clears both overrides, including those on hidden tabs.
+
 The pointer chooses a screen. Split its work area, not the physical pixels.
 Round boundaries once so adjacent cells meet even at odd widths. A corner wins
 over an edge. A tab drop wins over both. Commit the rectangle shown in the preview.

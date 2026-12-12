@@ -12,6 +12,7 @@
 
 import {
   COMPOSITOR,
+  computed,
   createPollForEachOutput,
   createWindowStack,
   createWindowState,
@@ -65,6 +66,12 @@ export const WIN_FULLSCREEN_RECT = createWindowState<ManagedWindowRect | null>(
 type Placement = "left" | "right" | "cell";
 export const WIN_SNAPPED = createWindowState<Placement | null>("snapped", {
   default: null,
+});
+export const WIN_TOP = createWindowState<boolean>("alwaysOnTop", {
+  default: false,
+});
+export const WIN_OPACITY = createWindowState<number>("opacity", {
+  default: 1,
 });
 export const WIN_MINIMIZED = createWindowState<boolean>("minimized", {
   default: false,
@@ -386,7 +393,10 @@ export class FloatingWindowManager {
 
   /** Stacking order of one window; higher is in front. */
   public zIndex(window: WaylandWindow): ReadonlySignal<number> {
-    return this.stack.zIndex(window);
+    const rank = this.stack.zIndex(window);
+    return computed(
+      () => rank() + (window.state[WIN_TOP]() ? 1_000_000_000 : 0),
+    );
   }
 
   /**

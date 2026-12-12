@@ -10,7 +10,7 @@
 
 ## Next
 
-- **Window controls**: add Flip 3D, virtual desktops, always on top, opacity and interactive previews. Restore groups and placement at sign-in.
+- **Window controls**: add Flip 3D, virtual desktops and interactive previews. Restore groups and placement at sign-in.
 - **Status panels**: show microphone and camera use. Add indicators for volume, brightness, microphone, output and Caps Lock.
 - **Transfers**: group file operations, downloads and archives. Send and receive Bluetooth files with confirmation.
 - **Taskbar folders**: browse pinned folders and raise a window when a file hovers over its button.

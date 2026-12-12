@@ -40,6 +40,8 @@ import {
   type FloatingWindowManager,
   WIN_FULLSCREEN,
   WIN_MINIMIZED,
+  WIN_TOP,
+  WIN_OPACITY,
   WIN_RECT,
 } from "./window-manager";
 import { setAnimationSpeed, setAnimations } from "./motion";
@@ -55,7 +57,7 @@ import {
   setDisplayChoices,
 } from "./display";
 import { serveShortcuts } from "./shortcuts";
-import { setHighlight } from "./highlight";
+import { setHighlight, windowByIdentifier } from "./highlight";
 import { terminate } from "./terminate";
 
 /** The colours of a window while it is peeked through. */
@@ -238,6 +240,34 @@ export function createPeek(manager: FloatingWindowManager): Peek {
       typeof window === "string" ? window : null,
       manager.recentWindows(),
     );
+  });
+  let effects = true;
+  setting("windowEffects", (enabled) => {
+    effects = enabled === true;
+    if (!effects) {
+      for (const window of manager.openWindows()) {
+        window.state[WIN_TOP].set(false);
+        window.state[WIN_OPACITY].set(1);
+      }
+    }
+    return true;
+  });
+  server.handle("windowEffect", (params) => {
+    if (!effects || !params || typeof params !== "object") return false;
+    const { window: id, value } = params as Record<string, unknown>;
+    if (typeof id !== "string") return false;
+    const target = windowByIdentifier(id, manager.openWindows());
+    if (!target) return false;
+    if (typeof value === "boolean") target.state[WIN_TOP].set(value);
+    else if (
+      typeof value === "number" &&
+      Number.isInteger(value) &&
+      value >= 30 &&
+      value <= 100
+    )
+      target.state[WIN_OPACITY].set(value / 100);
+    else return false;
+    return true;
   });
   server.handle("terminate", (params) =>
     terminate(params, () => manager.openWindows()),

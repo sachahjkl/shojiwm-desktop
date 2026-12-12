@@ -66,6 +66,7 @@ pub struct Settings {
     pub snap_corners: bool,
     pub snap_columns: i64,
     pub shake_window: bool,
+    pub window_effects: bool,
     pub move_between_screens: bool,
     /// "aero" or "kernel".
     pub theme: String,
@@ -171,6 +172,7 @@ impl Default for Settings {
             snap_corners: true,
             snap_columns: 3,
             shake_window: false,
+            window_effects: true,
             move_between_screens: true,
             theme: "kernel".into(),
             programs: Map::new(),
@@ -264,6 +266,7 @@ const KEYS: &[&str] = &[
     "snapCorners",
     "snapColumns",
     "shakeWindow",
+    "windowEffects",
     "moveBetweenScreens",
     "theme",
     "programs",
@@ -381,6 +384,7 @@ impl Settings {
             i("snapColumns").filter(|n| matches!(*n, 0 | 2..=5))
         );
         set!(shake_window, b("shakeWindow"));
+        set!(window_effects, b("windowEffects"));
         set!(move_between_screens, b("moveBetweenScreens"));
         set!(theme, st("theme"));
         set!(programs, m("programs"));
@@ -481,6 +485,7 @@ impl Settings {
             "snapCorners": self.snap_corners,
             "snapColumns": self.snap_columns,
             "shakeWindow": self.shake_window,
+            "windowEffects": self.window_effects,
             "moveBetweenScreens": self.move_between_screens,
             "theme": self.theme,
             "programs": self.programs,

@@ -517,7 +517,30 @@ fn card_menu(bar: Bar, now: Memo<Option<Toplevel>>, body: Div) -> Div {
             return Vec::new();
         };
         let shut = window.clone();
-        vec![
+        let mut lines = Vec::new();
+        if crate::settings::settings().with(|s| s.window_effects)
+            && let Some(id) = window.identifier.clone()
+        {
+            let action = |label: &str, value: serde_json::Value| {
+                let id = id.clone();
+                MenuLine::item(label, move || {
+                    crate::compositor::send("windowEffect", json!({"window":id,"value":value}));
+                })
+            };
+            lines.push(MenuLine::submenu(
+                "Always on top",
+                vec![action("On", json!(true)), action("Off", json!(false))],
+            ));
+            lines.push(MenuLine::submenu(
+                "Opacity",
+                [100, 90, 75, 60, 45, 30]
+                    .into_iter()
+                    .map(|percent| action(&format!("{percent}%"), json!(percent)))
+                    .collect(),
+            ));
+            lines.push(MenuLine::separator());
+        }
+        lines.extend([
             // The card folds when the window goes, as with its close button.
             MenuLine::item("Close window", move || {
                 let _ = shut.close();
@@ -525,7 +548,8 @@ fn card_menu(bar: Bar, now: Memo<Option<Toplevel>>, body: Div) -> Div {
             MenuLine::item("Terminate", move || {
                 super::terminate(std::slice::from_ref(&window))
             }),
-        ]
+        ]);
+        lines
     };
     body.on_pointer_down(move |e| {
         if e.button == Some(PointerButton::Secondary) {

@@ -47,6 +47,12 @@ pub fn placement_page() -> Div {
         .child(heading("Window Placement"))
         .child(option(
             "display",
+            "Allow Always on top and window opacity",
+            setting(|s| s.window_effects, |s, v| s.window_effects = v),
+            "Right-click a taskbar thumbnail to change one window. Turn this off to reset all windows.",
+        ))
+        .child(option(
+            "display",
             "Snap to quarters at screen corners",
             setting(|s| s.snap_corners, |s, v| s.snap_corners = v),
             "Drag a window to a corner. Release it when the preview fits.",
