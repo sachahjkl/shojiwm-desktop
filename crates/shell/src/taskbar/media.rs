@@ -16,10 +16,11 @@ const COVER_BACK_LIGHT: Color = rgba(0x2c4a661a);
 const UNAVAILABLE_OPACITY: f32 = 0.4;
 
 /// The player shown: the one that plays, else the first.
-fn player() -> Option<Player> {
+fn player(selected: &str) -> Option<Player> {
     let all = media().players();
     all.iter()
-        .find(|p| p.status == PlaybackStatus::Playing)
+        .find(|p| p.name == selected)
+        .or_else(|| all.iter().find(|p| p.status == PlaybackStatus::Playing))
         .or(all.first())
         .cloned()
 }
@@ -43,7 +44,51 @@ fn cover_file(player: &Player) -> Option<std::path::PathBuf> {
 
 /// The player now and what its controls do.
 pub fn media_controls() -> Div {
-    let now = memo(player);
+    let selected = signal(String::new());
+    let now = memo(move || selected.with(|name| player(name)));
+    let players = memo(|| {
+        media()
+            .players()
+            .into_iter()
+            .map(|p| (p.name, p.identity))
+            .collect::<Vec<_>>()
+    });
+    let selector = dyn_view(move || {
+        let list = players.get();
+        if list.len() < 2 {
+            return div();
+        }
+        let mut labels = vec!["Playing now".to_owned()];
+        labels.extend(list.into_iter().map(|(_, label)| label));
+        div().child(
+            crate::ui::cp_combo(
+                labels,
+                Binding::new(
+                    move || {
+                        selected.with(|name| {
+                            players.with(|list| {
+                                list.iter()
+                                    .position(|(id, _)| id == name)
+                                    .map_or(0, |i| i + 1)
+                            })
+                        })
+                    },
+                    move |index: usize| {
+                        selected.set(untrack(|| {
+                            players.with(|list| {
+                                index
+                                    .checked_sub(1)
+                                    .and_then(|i| list.get(i))
+                                    .map(|p| p.0.clone())
+                                    .unwrap_or_default()
+                            })
+                        }))
+                    },
+                ),
+            )
+            .w_full(),
+        )
+    });
     // The cover's file, else the player's program: the cover is made again only when it changes.
     let picture = memo(move || {
         now.with(|p| {
@@ -143,9 +188,76 @@ pub fn media_controls() -> Div {
                 s
             }
         })
+        .child(selector)
         .child(div().flex().flex_row().gap(8.0).child(cover).child(words))
+        .child(timeline(now))
         .child(transport(move || now.get()))
         .child(div().h(1.0).dyn_style(|s| s.bg(scheme().menu_divider)))
+}
+
+fn timeline(now: Memo<Option<Player>>) -> Div {
+    let width = signal(0.0f32);
+    let progress = memo(move || {
+        now.with(|p| {
+            let p = p.as_ref()?;
+            let length = p.length?.as_secs();
+            if length == 0 {
+                return None;
+            }
+            if p.status == PlaybackStatus::Playing {
+                local_time(Every::Second);
+            }
+            Some((p.position().as_secs(), length))
+        })
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(3.0)
+        .dyn_style(move |s| {
+            if progress.get().is_none() {
+                s.hidden()
+            } else {
+                s
+            }
+        })
+        .child(
+            div()
+                .h(9.0)
+                .w_full()
+                .on_resized(move |w, _| width.set_if_changed(w))
+                .dyn_style(|s| s.bg(scheme().menu_divider))
+                .on_click(move |e| {
+                    let Some(p) = now.get().filter(|p| p.can_seek) else {
+                        return;
+                    };
+                    if let Some(length) = p.length {
+                        let fraction =
+                            (e.local.x as f64 / e.rect.width.max(1) as f64).clamp(0.0, 1.0);
+                        let _ = p.set_position(length.mul_f64(fraction));
+                    }
+                })
+                .child(div().h_full().dyn_style(move |s| {
+                    let fraction = progress
+                        .get()
+                        .map_or(0.0, |(at, total)| at as f32 / total as f32);
+                    s.w(width.get() * fraction).bg(scheme().text)
+                })),
+        )
+        .child(text(move || {
+            progress
+                .get()
+                .map(|(at, total)| {
+                    format!(
+                        "{}:{:02} / {}:{:02}",
+                        at / 60,
+                        at % 60,
+                        total / 60,
+                        total % 60
+                    )
+                })
+                .unwrap_or_default()
+        }))
 }
 
 /// Previous, play or pause, and next, for the player `player` gives.

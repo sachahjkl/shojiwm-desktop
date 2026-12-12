@@ -4,7 +4,6 @@
 
 - **Window layout**: save custom zones and suggest windows for free space.
 - **Screens**: set a panorama, separate slideshows and scheduled night light. Offer automatic profile selection when a screen connects.
-- **Removable drives**: show free space and mount, unmount or eject a drive from the taskbar.
 
 - **New pictures for the site**: the gallery shows the desktop before the GTK themes, the screen-share dialog and the folding thumbnails. Take them again in both looks.
 - **Screen sharing checked end to end**: share a screen and a window from a browser, through ShojiWM's portal and the desktop's own dialog, on a real session.
@@ -13,7 +12,7 @@
 ## Next
 
 - **Window controls**: add Flip 3D, virtual desktops, always on top, opacity and interactive previews. Restore groups and placement at sign-in.
-- **Status panels**: show power profiles, microphone and camera use, network rates and media controls. Add presentation mode and indicators for volume, brightness, microphone, output and Caps Lock.
+- **Status panels**: show power profiles, microphone and camera use and network rates. Add presentation mode and indicators for volume, brightness, microphone, output and Caps Lock.
 - **Transfers**: group file operations, downloads and archives. Send and receive Bluetooth files with confirmation.
 - **Taskbar folders**: browse pinned folders and raise a window when a file hovers over its button.
 - **Desktop gallery**: add weather, feeds, calendars, disks, network, photos, music and countdowns. Add sound schemes, pointer location and photo and aquarium screen savers.

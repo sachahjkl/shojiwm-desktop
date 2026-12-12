@@ -10,6 +10,12 @@ home page shows the categories in two columns when the window is wide enough, el
 
 ## Design
 
+- **Removable drives and media controls** live under notification area icons.
+  Drive discovery follows device events, not a periodic disk scan. The kernel can
+  reuse a device name. Check the disk sequence and mount state again before asking
+  UDisks to act. Never force an unmount. Offer power off only for an idle disk.
+  Track the selected MPRIS player by bus name, not by position in a changing list.
+
 - **Projection is temporary.** The compositor applies it over the extended layout.
   Never persist a disabled screen in the startup layout. Use connected outputs,
   including disabled ones, so Extend can always bring them back. If the source goes

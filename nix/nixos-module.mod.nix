@@ -258,6 +258,7 @@
           };
 
           services = {
+            udisks2.enable = lib.mkDefault true;
             shojiwm-desktop.environment = lib.mapAttrs (_: lib.mkDefault) {
               # ShojiWM sets no keymap; libxkbcommon then reads these.
               XKB_DEFAULT_LAYOUT = config.services.xserver.xkb.layout;
@@ -359,6 +360,8 @@
                 # The shell: taskbar, Start menu, desktop, panels, lock screen.
                 packages.shell
                 packages.icon-theme
+                pkgs.util-linux
+                pkgs.udisks2
                 # The Aero icon theme inherits Oxygen.
                 pkgs.kdePackages.oxygen-icons
                 # The text face of the configuration and the shell.

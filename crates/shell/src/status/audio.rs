@@ -180,7 +180,9 @@ pub fn icon(output_name: &str) -> Div {
 fn panel() -> Div {
     // The list of outputs is folded again when the panel closes.
     on_cleanup(|| set_devices_open(false));
-    let has_player = memo(|| media().current().is_some());
+    let has_player = memo(|| {
+        crate::settings::settings().with(|s| s.media_controls) && media().current().is_some()
+    });
     let devices_open = devices_open_signal();
     popup_frame()
         .dyn_style(move |s| {
@@ -203,7 +205,10 @@ fn panel() -> Div {
                         .self_stretch()
                         .px(10.0)
                         .dyn_style(move |s| if has_player.get() { s } else { s.hidden() })
-                        .child(crate::taskbar::media_controls()),
+                        .child(show(
+                            move || has_player.get(),
+                            crate::taskbar::media_controls,
+                        )),
                 )
                 .child(
                     img(|| ink_asset("speaker-3.svg"))

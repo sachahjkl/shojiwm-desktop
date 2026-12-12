@@ -1224,6 +1224,18 @@ const OVERRIDDEN_OPACITY: f32 = 0.5;
 pub fn notifications_page() -> Div {
     page(10.0)
         .child(heading("Select which icons appear on the taskbar"))
+        .child(option(
+            "computer",
+            "Show USB drives when connected",
+            setting(|s| s.usb_panel, |s, v| s.usb_panel = v),
+            "Mount, unmount and safely remove USB storage.",
+        ))
+        .child(option(
+            "music",
+            "Show media controls in the volume panel",
+            setting(|s| s.media_controls, |s, v| s.media_controls = v),
+            "Choose a player and move through the current track.",
+        ))
         .child(wide_note(
             "To see hidden icons, select the arrow next to the clock.",
         ))

@@ -154,6 +154,11 @@ pub struct Task {
 /// Every task the pages hold: the Control Panel's search box and the Start menu's find them.
 pub const TASKS: &[Task] = &[
     Task {
+        text: "Show removable drives and media controls",
+        page: "notifications",
+        words: "usb disk eject safely remove unmount storage music player volume playback",
+    },
+    Task {
         text: "Arrange windows on your screens",
         page: "placement",
         words: "shake minimize snap corners grid thirds quarters columns layout move monitors shortcut",

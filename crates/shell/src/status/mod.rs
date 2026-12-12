@@ -13,6 +13,7 @@ mod calendar;
 mod locale;
 
 pub(crate) use locale::{long_date, short_time};
+mod drives;
 mod network;
 mod notifications;
 
@@ -30,6 +31,7 @@ use std::time::Duration;
 pub enum Panel {
     ActionCenter,
     Notifications,
+    Drives,
     Bluetooth,
     Network,
     Volume,
@@ -107,6 +109,7 @@ pub fn area(output: Output) -> Div {
         .dyn_style(|s| s.gap(theme().tray_gap))
         .child(action_center::icon(&output.name))
         .child(notifications::icon(&output.name))
+        .child(drives::icon(&output.name))
         .child(bluetooth::icon(&output.name))
         .child(network::icon(&output.name))
         .child(audio::icon(&output.name))
@@ -122,6 +125,7 @@ pub fn clock(output: Output) -> Div {
 /// Call once, from the root: the timers that refresh the services belong to the window they
 /// are set in.
 pub fn install() {
+    drives::install();
     bluetooth::install();
     locale::install();
     notifications::install();

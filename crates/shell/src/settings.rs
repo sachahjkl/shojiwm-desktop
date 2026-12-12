@@ -56,6 +56,8 @@ pub struct Settings {
     pub quick_look: bool,
     pub recycle_view: bool,
     pub file_search: bool,
+    pub usb_panel: bool,
+    pub media_controls: bool,
     pub snap_corners: bool,
     pub snap_columns: i64,
     pub shake_window: bool,
@@ -152,6 +154,8 @@ impl Default for Settings {
             quick_look: true,
             recycle_view: true,
             file_search: true,
+            usb_panel: true,
+            media_controls: true,
             snap_corners: true,
             snap_columns: 3,
             shake_window: false,
@@ -236,6 +240,8 @@ const KEYS: &[&str] = &[
     "quickLook",
     "recycleView",
     "fileSearch",
+    "usbPanel",
+    "mediaControls",
     "snapCorners",
     "snapColumns",
     "shakeWindow",
@@ -341,6 +347,8 @@ impl Settings {
         set!(quick_look, b("quickLook"));
         set!(recycle_view, b("recycleView"));
         set!(file_search, b("fileSearch"));
+        set!(usb_panel, b("usbPanel"));
+        set!(media_controls, b("mediaControls"));
         set!(snap_corners, b("snapCorners"));
         set!(
             snap_columns,
@@ -435,6 +443,8 @@ impl Settings {
             "quickLook": self.quick_look,
             "recycleView": self.recycle_view,
             "fileSearch": self.file_search,
+            "usbPanel": self.usb_panel,
+            "mediaControls": self.media_controls,
             "snapCorners": self.snap_corners,
             "snapColumns": self.snap_columns,
             "shakeWindow": self.shake_window,
