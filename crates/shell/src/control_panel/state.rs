@@ -292,7 +292,7 @@ pub const TASKS: &[Task] = &[
     Task {
         text: "Change the screen resolution and scale",
         page: "display",
-        words: "display screen monitor resolution scale size dpi refresh rate hz mode text bigger",
+        words: "display screen monitor resolution scale size dpi refresh rate hz mode text bigger project projection duplicate extend mirror profile super p",
     },
     Task {
         text: "View network status and tasks",

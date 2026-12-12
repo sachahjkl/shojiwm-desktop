@@ -48,7 +48,12 @@ import { setTabSettings } from "./groups";
 import { setTheme } from "./themes/choice";
 import { setPrograms } from "./programs";
 import { setGlassColour, setGlassLevel } from "./glass";
-import { type DisplayChoice, screens, setDisplayChoices } from "./display";
+import {
+  type DisplayChoice,
+  project,
+  screens,
+  setDisplayChoices,
+} from "./display";
 import { serveShortcuts } from "./shortcuts";
 import { setHighlight } from "./highlight";
 import { terminate } from "./terminate";
@@ -190,6 +195,19 @@ export function createPeek(manager: FloatingWindowManager): Peek {
     return true;
   });
   server.handle("screens", () => screens());
+  server.handle("project", project);
+  setting("projectionShortcut", (enabled) => {
+    COMPOSITOR.key.bind(
+      "projection",
+      enabled === true ? "Super+P" : "VoidSymbol",
+      () => {
+        COMPOSITOR.process.spawn({
+          command: "shojiwm-shell msg controlpanel openPage display",
+        });
+      },
+    );
+    return true;
+  });
   setting("display", (params) => {
     const choices =
       typeof params === "object" && params !== null

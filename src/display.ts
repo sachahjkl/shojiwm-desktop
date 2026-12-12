@@ -11,10 +11,12 @@
  * the screens are then placed side by side from left to right, in the order
  * of their current positions, so a new scale leaves no gap or overlap.
  */
-import { COMPOSITOR, type DisplayConfigDraft } from "shoji_wm";
+import { COMPOSITOR, type DisplayConfigDraft, type OutputInfo } from "shoji_wm";
 
 /** The mode and scale the Control Panel chose for one screen. */
 export interface DisplayChoice {
+  x?: number;
+  y?: number;
   width: number;
   height: number;
   refreshRate?: number;
@@ -64,14 +66,14 @@ const RULES = COMPOSITOR.env.get("SHOJIWM_DESKTOP_OUTPUTS");
 const base: DisplayConfigDraft = RULES ? parseRules(RULES) : {};
 let choices: Record<string, DisplayChoice> = {};
 
-function layout(): DisplayConfigDraft {
+function layout(connected: OutputInfo[]): DisplayConfigDraft {
   const names = Object.keys(choices);
   if (names.length === 0) {
     // The rules, and for a screen they do not name, ShojiWM's own choice
     // said out loud: a draft that leaves a screen out keeps what it shows,
     // so a reverted scale would stay.
     const draft: DisplayConfigDraft = { ...base };
-    for (const output of COMPOSITOR.output.outputs) {
+    for (const output of connected) {
       if (!(output.name in draft)) {
         draft[output.name] = { resolution: "best", position: "auto", scale: 1 };
       }
@@ -80,13 +82,25 @@ function layout(): DisplayConfigDraft {
   }
   // Every connected screen, left to right as they are now, each with its
   // mode and scale: the choice, else what it shows now.
-  const screens = [...COMPOSITOR.output.outputs]
-    .filter((output) => output.enabled)
-    .sort((a, b) => a.position.x - b.position.x);
+  const screens = [...connected].sort((a, b) => a.position.x - b.position.x);
+  const positioned =
+    screens.length === names.length &&
+    screens.every(
+      ({ name }) =>
+        choices[name]?.x !== undefined && choices[name]?.y !== undefined,
+    );
   const draft: DisplayConfigDraft = { ...base };
   let x = 0;
   for (const output of screens) {
     const choice = choices[output.name];
+    if (!choice && (!output.enabled || !output.resolution)) {
+      draft[output.name] = base[output.name] ?? {
+        resolution: "best",
+        position: "auto",
+        scale: 1,
+      };
+      continue;
+    }
     const mode = choice ?? {
       width: output.resolution?.width ?? 0,
       height: output.resolution?.height ?? 0,
@@ -101,7 +115,7 @@ function layout(): DisplayConfigDraft {
         height: mode.height,
         ...(mode.refreshRate ? { refreshRate: mode.refreshRate } : {}),
       },
-      position: { x, y: 0 },
+      position: positioned ? { x: choice.x!, y: choice.y! } : { x, y: 0 },
       scale: mode.scale,
     };
     x += Math.round(mode.width / mode.scale);
@@ -109,7 +123,74 @@ function layout(): DisplayConfigDraft {
   return draft;
 }
 
-COMPOSITOR.output.configure(() => layout());
+interface Projection {
+  source: string;
+  mode: "mirror" | "only";
+  extended: DisplayConfigDraft;
+  connectors: string;
+}
+
+let projection: Projection | null = null;
+let previous: Projection | null | undefined;
+
+function connectors(outputs: OutputInfo[]): string {
+  return JSON.stringify(outputs.map((o) => o.name).sort());
+}
+
+COMPOSITOR.output.configure(({ connected }) => {
+  if (!projection) return layout(connected);
+  if (projection.connectors !== connectors(connected)) {
+    projection = null;
+    previous = undefined;
+    return layout(connected);
+  }
+  const draft = { ...projection.extended };
+  for (const { name } of connected) {
+    if (name !== projection.source) {
+      draft[name] =
+        projection.mode === "mirror"
+          ? { mode: "mirror", source: projection.source }
+          : { mode: "disabled" };
+    }
+  }
+  return draft;
+});
+
+export function project(params: unknown): boolean {
+  if (!params || typeof params !== "object") return false;
+  const { mode, source } = params as Record<string, unknown>;
+  if (mode === "keep") {
+    previous = undefined;
+    return true;
+  }
+  if (mode === "revert") {
+    if (previous === undefined) return false;
+    projection = previous;
+    previous = undefined;
+  } else if (mode === "extend") {
+    previous = undefined;
+    projection = null;
+  } else {
+    const outputs = Object.values(COMPOSITOR.output.current);
+    if (
+      (mode !== "mirror" && mode !== "only") ||
+      typeof source !== "string" ||
+      outputs.length < 2 ||
+      !outputs.some((o) => o.name === source && o.enabled)
+    )
+      return false;
+    if (previous !== undefined) return false;
+    previous = projection;
+    projection = {
+      source,
+      mode,
+      extended: projection?.extended ?? layout(outputs),
+      connectors: connectors(outputs),
+    };
+  }
+  COMPOSITOR.output.reconfigure();
+  return true;
+}
 
 /** Apply the Control Panel's choices; an empty object goes back to the rules. */
 export function setDisplayChoices(next: Record<string, DisplayChoice>): void {
@@ -121,6 +202,9 @@ export function setDisplayChoices(next: Record<string, DisplayChoice>): void {
     if (width > 0 && height > 0 && scale >= 0.5 && scale <= 4) {
       const refreshRate = Number(choice?.refreshRate);
       clean[name] = {
+        ...(Number.isInteger(choice.x) && Number.isInteger(choice.y)
+          ? { x: choice.x, y: choice.y }
+          : {}),
         width,
         height,
         scale,
@@ -129,6 +213,8 @@ export function setDisplayChoices(next: Record<string, DisplayChoice>): void {
     }
   }
   choices = clean;
+  projection = null;
+  previous = undefined;
   COMPOSITOR.output.reconfigure();
 }
 

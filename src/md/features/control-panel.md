@@ -10,6 +10,13 @@ home page shows the categories in two columns when the window is wide enough, el
 
 ## Design
 
+- **Projection is temporary.** The compositor applies it over the extended layout.
+  Never persist a disabled screen in the startup layout. Use connected outputs,
+  including disabled ones, so Extend can always bring them back. If the source goes
+  away, discard the projection. A preview must revert on timeout or page close.
+  Save screen profiles separately, by connector set, with the original logical
+  positions. Apply them through the same confirmation as a resolution change.
+
 - **Optional tools belong to their subject.** Give each tool an icon, a searchable task
   and a persistent switch. A disabled tool must release its shortcuts and stop its work.
   Keep the switch reachable even when the tool is off.

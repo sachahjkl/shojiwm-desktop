@@ -3,7 +3,7 @@
 ## Now
 
 - **Window layout**: save custom zones and suggest windows for free space.
-- **Screens**: switch projection modes with Super+P and remember each monitor layout. Set a panorama, separate slideshows and scheduled night light.
+- **Screens**: set a panorama, separate slideshows and scheduled night light. Offer automatic profile selection when a screen connects.
 - **Removable drives**: show free space and mount, unmount or eject a drive from the taskbar.
 
 - **New pictures for the site**: the gallery shows the desktop before the GTK themes, the screen-share dialog and the folding thumbnails. Take them again in both looks.

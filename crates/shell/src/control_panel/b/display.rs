@@ -126,6 +126,21 @@ fn scale_label(scale: f64) -> String {
     format!("{percent} %{note}")
 }
 
+#[derive(Clone, PartialEq)]
+enum Previous {
+    Layout(Map<String, Value>),
+    Projection,
+}
+
+impl Previous {
+    fn revert(self) {
+        match self {
+            Self::Layout(choices) => change(|s| s.display_choices = choices),
+            Self::Projection => crate::compositor::send("project", json!({"mode":"revert"})),
+        }
+    }
+}
+
 /// The page's state: the screens, the one being set and what is chosen for it, and the
 /// change waiting to be kept.
 #[derive(Clone, Copy)]
@@ -141,7 +156,8 @@ struct Display {
     rate_index: Signal<usize>,
     scale_index: Signal<usize>,
     /// The choices before the change waiting to be kept.
-    previous: Signal<Option<Map<String, Value>>>,
+    previous: Signal<Option<Previous>>,
+    message: Signal<String>,
     seconds_left: Signal<i64>,
     countdown: Signal<Option<Timeout>>,
     /// The page's owner: the timers and the compositor's answers belong to it, whatever
@@ -194,6 +210,7 @@ impl Display {
             rate_index: signal(0),
             scale_index: signal(0),
             previous: signal(None),
+            message: signal(String::new()),
             seconds_left: signal(0),
             countdown: signal(None),
             owner: Owner::current(),
@@ -275,9 +292,41 @@ impl Display {
     fn change_to(self, choices: Map<String, Value>) {
         if !untrack(|| self.confirming()) {
             let now = settings().with_untracked(|s| s.display_choices.clone());
-            self.previous.set(Some(now));
+            self.previous.set(Some(Previous::Layout(now)));
         }
         change(|s| s.display_choices = choices);
+        self.start_countdown();
+    }
+
+    fn project(self, mode: &'static str) {
+        if self.previous.get_untracked().is_some() {
+            return;
+        }
+        let Some(screen) = untrack(|| self.screen.get()) else {
+            return;
+        };
+        self.message.set(String::new());
+        if mode != "extend" {
+            self.previous.set(Some(Previous::Projection));
+            self.start_countdown();
+        }
+        self.within(|| {
+            crate::compositor::request("project", json!({"source":screen.name,"mode":mode})).then(
+                move |answer| {
+                    if answer != Some(Value::Bool(true)) {
+                        if self.previous.get_untracked() == Some(Previous::Projection) {
+                            self.revert();
+                        }
+                        self.message
+                            .set("Cannot change projection. Check the connected displays.".into());
+                    }
+                    self.refresh_later();
+                },
+            );
+        });
+    }
+
+    fn start_countdown(self) {
         self.seconds_left.set(CONFIRM_SECONDS);
         self.stop_countdown();
         self.tick();
@@ -310,13 +359,16 @@ impl Display {
 
     fn keep(self) {
         self.stop_countdown();
+        if self.previous.get_untracked() == Some(Previous::Projection) {
+            crate::compositor::send("project", json!({"mode":"keep"}));
+        }
         self.previous.set(None);
     }
 
     fn revert(self) {
         self.stop_countdown();
         if let Some(previous) = self.previous.get_untracked() {
-            change(|s| s.display_choices = previous);
+            previous.revert();
         }
         self.previous.set(None);
         self.refresh_later();
@@ -337,19 +389,28 @@ pub fn page() -> Div {
     });
     // Leaving the page while a change waits to be kept takes it back. The page's signals are
     // gone when its cleanups run, so the choices to go back to are kept apart.
-    let waiting: Rc<RefCell<Option<Map<String, Value>>>> = Rc::default();
+    let waiting: Rc<RefCell<Option<Previous>>> = Rc::default();
     {
         let waiting = waiting.clone();
         effect(move || *waiting.borrow_mut() = d.previous.get());
     }
     on_cleanup(move || {
         if let Some(previous) = waiting.borrow_mut().take() {
-            change(|s| s.display_choices = previous);
+            previous.revert();
         }
     });
     page_column(12.0)
         .child(heading("Change the appearance of your displays"))
+        .child(show(move || d.confirming(), move || confirm_box(d)))
         .child(layout_picture(d))
+        .child(show(
+            move || !d.confirming() && d.screen.with(Option::is_some),
+            move || projection(d),
+        ))
+        .child(show(
+            move || d.message.with(|s| !s.is_empty()),
+            move || crate::control_panel::note_text(move || d.message.get()),
+        ))
         .child(show(
             move || d.screens.with(Vec::is_empty),
             || {
@@ -391,11 +452,96 @@ pub fn page() -> Div {
                     ))
             },
         ))
-        .child(show(move || d.confirming(), move || confirm_box(d)))
         .child(note(
             "Your choices replace the session's layout (SHOJIWM_DESKTOP_OUTPUTS) for the screens \
              you change; the screens are then placed side by side, left to right.",
         ))
+}
+
+fn profile_key(screens: &[Screen]) -> String {
+    let mut names: Vec<_> = screens.iter().map(|s| &s.name).collect();
+    names.sort();
+    json!(names).to_string()
+}
+
+fn projection(d: Display) -> Div {
+    let key = memo(move || d.screens.with(|list| profile_key(list)));
+    let saved = memo(move || settings().with(|s| s.display_profiles.contains_key(&key.get())));
+    let save =
+        move || {
+            let profile: Map<String, Value> =
+                d.screens.with_untracked(|list| {
+                    list.iter().map(|s|(
+            s.name.clone(),json!({"width":s.width,"height":s.height,"refreshRate":s.refresh_rate,
+                "scale":s.scale,"x":s.x,"y":s.y})
+        )).collect()
+                });
+            change(|s| {
+                s.display_profiles
+                    .insert(untrack(|| key.get()), Value::Object(profile));
+            });
+        };
+    page_column(8.0)
+        .child(
+            control_row(10.0)
+                .child(crate::ui::shell_icon("display", 28.0))
+                .child(cp_check(
+                    "Open display settings with Super+P",
+                    Binding::new(
+                        || settings().with(|s| s.projection_shortcut),
+                        |on| change(|s| s.projection_shortcut = on),
+                    ),
+                )),
+        )
+        .child(
+            control_row(8.0)
+                .child(cp_button("Extend", move || d.project("extend")))
+                .child(show(
+                    move || d.screens.with(|l| l.len() > 1),
+                    move || {
+                        control_row(8.0)
+                            .child(cp_button("Duplicate selected display", move || {
+                                d.project("mirror")
+                            }))
+                            .child(cp_button("Selected display only", move || {
+                                d.project("only")
+                            }))
+                    },
+                )),
+        )
+        .child(
+            control_row(8.0)
+                .child(cp_button(
+                    move || {
+                        if saved.get() {
+                            "Update profile"
+                        } else {
+                            "Save profile"
+                        }
+                    },
+                    save,
+                ))
+                .child(show(
+                    move || saved.get(),
+                    move || {
+                        control_row(8.0)
+                            .child(cp_button("Apply profile", move || {
+                                if let Some(Value::Object(layout)) =
+                                    settings().with_untracked(|s| {
+                                        s.display_profiles.get(&untrack(|| key.get())).cloned()
+                                    })
+                                {
+                                    d.change_to(layout);
+                                }
+                            }))
+                            .child(cp_button("Forget profile", move || {
+                                change(|s| {
+                                    s.display_profiles.remove(&untrack(|| key.get()));
+                                })
+                            }))
+                    },
+                )),
+        )
 }
 
 /// The screens as they are placed, scaled to fit, each a numbered tile: a click picks one.

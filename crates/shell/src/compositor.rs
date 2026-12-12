@@ -257,6 +257,9 @@ pub fn share_settings() {
         json!({ "name": name })
     });
     share("programs", crate::programs::compositor_programs);
+    share("projectionShortcut", || {
+        settings().with(|s| json!(s.projection_shortcut))
+    });
     share("display", || {
         let choices = settings().with(|s| s.display_choices.clone());
         json!({ "choices": choices })
