@@ -189,7 +189,7 @@ fn view(desk: Desk) -> Div {
                 desk.drag_left();
             }
         })
-        .child(wallpaper::view())
+        .child(wallpaper::view(desk.screen.get_untracked()))
         .child(icons::view(desk))
         .child(notes::view(desk))
         .child(show(on_primary, move || gadgets::view(desk.area)))

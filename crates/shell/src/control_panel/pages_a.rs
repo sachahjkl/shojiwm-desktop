@@ -624,8 +624,8 @@ fn swatch(value: &'static str, name: &'static str) -> Div {
 
 // ----- desktop background ----------------------------------------------------------------------
 
-const POSITIONS: &[&str] = &["fill", "fit", "stretch", "tile", "center"];
-const POSITION_LABELS: &[&str] = &["Fill", "Fit", "Stretch", "Tile", "Center"];
+const POSITIONS: &[&str] = &["fill", "fit", "stretch", "tile", "center", "panorama"];
+const POSITION_LABELS: &[&str] = &["Fill", "Fit", "Stretch", "Tile", "Center", "Panorama"];
 const SLIDESHOW_MINUTES: &[i64] = &[1, 10, 30, 60, 360, 1440];
 const SLIDESHOW_LABELS: &[&str] = &[
     "1 minute",
@@ -673,6 +673,41 @@ pub fn background_page() -> Div {
                 .w(160.0),
             ),
         )
+        .child(show(
+            || settings().with(|s| s.wallpaper_position != "panorama"),
+            screen_backgrounds,
+        ))
+        .child(sub_heading("Night light"))
+        .child(
+            row(10.0)
+                .child(crate::ui::desktop_icon("display", 28.0))
+                .child(
+                    cp_combo(
+                        labels(&["Off", "On", "Sunset to sunrise"]),
+                        choice(
+                            vec!["off".to_owned(), "on".to_owned(), "sun".to_owned()],
+                            |s| s.night_light.clone(),
+                            |s, v| s.night_light = v,
+                        ),
+                    )
+                    .w(180.0),
+                )
+                .child(
+                    cp_combo(
+                        labels(&["Mild", "Warm", "Very warm"]),
+                        choice(
+                            vec![1, 2, 3],
+                            |s| s.night_strength,
+                            |s, v| s.night_strength = v,
+                        ),
+                    )
+                    .w(135.0),
+                ),
+        )
+        .child(show(
+            || settings().with(|s| s.night_light == "sun") && crate::sun::location().is_none(),
+            || note("No location is available for this time zone. Select On to use night light."),
+        ))
         .child(sub_heading("Slide show"))
         .child(cp_check(
             "Change the picture on its own, from a folder",
@@ -692,6 +727,103 @@ pub fn background_page() -> Div {
             || settings().with(|s| !s.slideshow_folder.is_empty()),
             slideshow_settings,
         ))
+}
+
+fn screen_backgrounds() -> Div {
+    use anti_webui::shell::prelude::outputs;
+    page(8.0)
+        .child(sub_heading("Individual displays"))
+        .child(dyn_view(|| {
+            let mut list = page(10.0);
+            for output in outputs() {
+                list = list.child(screen_background(output.name));
+            }
+            list
+        }))
+}
+
+fn screen_background(name: String) -> Div {
+    let screen = signal(name.clone());
+    let config = memo(move || settings().with(|s| s.screen_backgrounds.get(&name).cloned()));
+    let path = signal(String::new());
+    let folder = signal(String::new());
+    let minutes = signal(1_usize);
+    effect(move || {
+        let data = config.get().unwrap_or_default();
+        path.set(data["picture"].as_str().unwrap_or_default().to_owned());
+        folder.set(data["folder"].as_str().unwrap_or_default().to_owned());
+        minutes.set(
+            SLIDESHOW_MINUTES
+                .iter()
+                .position(|v| Some(*v) == data["minutes"].as_i64())
+                .unwrap_or(1),
+        );
+    });
+    let save = move || {
+        let data = serde_json::json!({"picture":path.get_untracked().trim(),"folder":folder.get_untracked().trim(),"minutes":SLIDESHOW_MINUTES[minutes.get_untracked()]});
+        change(|s| {
+            s.screen_backgrounds.insert(screen.get_untracked(), data);
+        });
+    };
+    let (a, picture) = field(path, FOLDER_FIELD_WIDTH);
+    let (b, directory) = field(folder, FOLDER_FIELD_WIDTH);
+    page(6.0)
+        .child(
+            row(10.0)
+                .child(crate::ui::desktop_icon("display", 24.0))
+                .child(cp_check(
+                    move || format!("Customize {}", screen.get()),
+                    Binding::new(
+                        move || config.with(Option::is_some),
+                        move |on| {
+                            if on {
+                                save()
+                            } else {
+                                change(|s| {
+                                    s.screen_backgrounds.remove(&screen.get_untracked());
+                                })
+                            }
+                        },
+                    ),
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(6.0)
+                .dyn_style(move |s| {
+                    if config.with(Option::is_some) {
+                        s
+                    } else {
+                        s.hidden()
+                    }
+                })
+                .child(
+                    row(10.0)
+                        .child(note("Picture:").w(70.0))
+                        .child(a.child(picture.on_submit(move |_| save()))),
+                )
+                .child(
+                    row(10.0)
+                        .child(note("Folder:").w(70.0))
+                        .child(b.child(directory.on_submit(move |_| save()))),
+                )
+                .child(
+                    row(10.0)
+                        .child(
+                            cp_combo(
+                                labels(SLIDESHOW_LABELS),
+                                Binding::new(move || minutes.get(), move |i| minutes.set(i)),
+                            )
+                            .w(145.0),
+                        )
+                        .child(cp_button("Apply", save)),
+                )
+                .child(note(
+                    "A folder starts a slide show. Clear it to keep one picture.",
+                )),
+        )
 }
 
 /// The folder, how often the picture changes, the order, and a button for the next picture:

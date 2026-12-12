@@ -81,6 +81,8 @@ function numberOf(value: MaybeSignal<number>): number {
   return isSignal<number>(value) ? value() : value;
 }
 
+export const nightLight = signal(0);
+
 export interface Peek {
   /** The output composition while peeking, or null. */
   compose(output: OutputInfo): CompositionRenderable | null;
@@ -171,6 +173,10 @@ export function createPeek(manager: FloatingWindowManager): Peek {
       const choice = params as { colour?: unknown; strength?: unknown };
       setGlassColour(choice.colour, choice.strength);
     }
+    return true;
+  });
+  setting("nightLight", (level) => {
+    nightLight.set(level === 1 || level === 2 || level === 3 ? level : 0);
     return true;
   });
   setting("theme", (params) => setTheme(params));

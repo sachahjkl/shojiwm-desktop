@@ -223,6 +223,19 @@ fn send_kept(method: &str, params: Value) {
 /// runs. Call once, from the root. Each message is a memo of the settings: a change of another
 /// setting sends nothing.
 pub fn share_settings() {
+    share("nightLight", || {
+        use anti_webui::shell::prelude::{Every, local_time};
+        let (mode, strength) = settings().with(|s| (s.night_light.clone(), s.night_strength));
+        let on = match mode.as_str() {
+            "on" => true,
+            "sun" => {
+                let now = local_time(Every::Minute);
+                crate::sun::today().is_some_and(|day| crate::sun::night(day, now.unix))
+            }
+            _ => false,
+        };
+        json!(if on { strength } else { 0 })
+    });
     share("animations", || {
         let on = animations();
         let speed = settings().with(|s| s.animation_speed);

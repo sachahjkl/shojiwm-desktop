@@ -219,7 +219,7 @@ pub fn today() -> Option<SunDay> {
 }
 
 /// Whether it is night at `unix` on that day.
-fn night(day: SunDay, unix: i64) -> bool {
+pub fn night(day: SunDay, unix: i64) -> bool {
     match day {
         SunDay::Times { rise, set } => unix < rise || unix >= set,
         SunDay::PolarDay => false,

@@ -18,6 +18,7 @@ import {
   Solid,
   Windows,
   computed,
+  outputLogicalSize,
   type CompositionRenderable,
   type OutputInfo,
   type ReadonlySignal,
@@ -27,7 +28,7 @@ import { clientFrame, tabStrip, windowFrame } from "./themes/frames";
 import { frameMetrics } from "./themes/choice";
 import { forgetHighlight, highlightZIndex } from "./highlight";
 import { createAltTab } from "./alt-tab";
-import { SHELL_SOCKET, createPeek } from "./peek";
+import { SHELL_SOCKET, createPeek, nightLight } from "./peek";
 import { createZoom } from "./zoom";
 import { program, startProgram } from "./programs";
 // The screens: SHOJIWM_DESKTOP_OUTPUTS and the Control Panel's choices.
@@ -561,11 +562,23 @@ function snapPreviewComposition(
 
 // Alt+Tab draws each window alone in its own texture, where a backdrop blur
 // has nothing under it to show. Leave the glass out while it is open.
-COMPOSITOR.rendering.composition = (output) =>
-  ALT_TAB.compose(output) ??
-  snapPreviewComposition(output) ??
-  PEEK.compose(output) ??
-  ZOOM.compose(output) ?? <DefaultComposition />;
+COMPOSITOR.rendering.composition = (output) => {
+  const content = ALT_TAB.compose(output) ??
+    snapPreviewComposition(output) ??
+    PEEK.compose(output) ??
+    ZOOM.compose(output) ?? <DefaultComposition />;
+  const level = nightLight();
+  if (!level) return content;
+  const { width, height } = outputLogicalSize(output);
+  const color =
+    level === 1 ? "#ff8b3014" : level === 2 ? "#ff781d26" : "#ff670038";
+  return (
+    <>
+      {content}
+      <Solid color={color} x={0} y={0} width={width} height={height} />
+    </>
+  );
+};
 
 // ---------------------------------------------------------------------------
 // The frame of every window

@@ -10,6 +10,16 @@ home page shows the categories in two columns when the window is wide enough, el
 
 ## Design
 
+- **Night light follows the same sunset as the theme.** Its switch is separate.
+  Compose a warm tint over the final output, including previews and zoom. At zero
+  strength return the original composition so direct scanout stays available.
+  The tint is not a calibrated monitor white point. Offer strengths, not Kelvin.
+
+- **A panorama is one image in logical desktop coordinates.** Clip it to each
+  screen using the bounding box of all outputs, including negative positions.
+  Keep individual pictures and folders while a panorama overrides them. Each
+  independent slide show lives with its screen and stops when the screen leaves.
+
 - **Live readings follow visible panels.** Sample network counters only while
   the network panel is open. Ignore loopback and virtual interfaces to avoid
   counting traffic twice. Use elapsed time between readings, not the timer interval.

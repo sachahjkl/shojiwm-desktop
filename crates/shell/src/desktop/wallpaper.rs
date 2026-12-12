@@ -43,11 +43,54 @@ pub fn source() -> PathBuf {
 }
 
 /// The picture, the size of the desktop, placed as the settings say.
-pub fn view() -> View {
+pub fn view(screen: String) -> View {
     let position = memo(|| settings().with(|s| s.wallpaper_position.clone()));
+    let name = screen.clone();
+    let custom = memo(move || settings().with(|s| s.screen_backgrounds.get(&name).cloned()));
     dyn_view(move || {
-        let picture = || img(source).absolute().inset(0.0).size_full();
-        match position.get().as_str() {
+        let mode = position.get();
+        if mode == "panorama" {
+            let screens = anti_webui::shell::prelude::outputs();
+            if let Some(here) = screens.iter().find(|o| o.name == screen) {
+                let mut left = here.position.x;
+                let mut top = here.position.y;
+                let mut right = left + here.logical_size.width;
+                let mut bottom = top + here.logical_size.height;
+                for o in &screens {
+                    left = left.min(o.position.x);
+                    top = top.min(o.position.y);
+                    right = right.max(o.position.x + o.logical_size.width);
+                    bottom = bottom.max(o.position.y + o.logical_size.height);
+                }
+                return img(source)
+                    .absolute()
+                    .left((left - here.position.x) as f32)
+                    .top((top - here.position.y) as f32)
+                    .w((right - left) as f32)
+                    .h((bottom - top) as f32)
+                    .object_fit(ObjectFit::Cover)
+                    .into_view();
+            }
+        }
+        let custom = custom.get().unwrap_or_default();
+        let path = custom["picture"].as_str().unwrap_or_default().to_owned();
+        let folder = custom["folder"].as_str().unwrap_or_default().to_owned();
+        let current = signal(path);
+        if !folder.is_empty() {
+            let minutes = custom["minutes"].as_u64().unwrap_or(10).clamp(1, 1440);
+            screen_turn(current, folder, Duration::from_secs(minutes * 60));
+        }
+        let source = move || {
+            current.with(|p| {
+                if p.is_empty() {
+                    self::source()
+                } else {
+                    PathBuf::from(p)
+                }
+            })
+        };
+        let picture = move || img(source).absolute().inset(0.0).size_full();
+        match mode.as_str() {
             // Tile and center keep the picture's own size; tiles start at the top left.
             "tile" => div()
                 .absolute()
@@ -55,7 +98,7 @@ pub fn view() -> View {
                 .bg_repeat(BackgroundRepeat::Repeat)
                 .bg_size(BackgroundSize::Auto)
                 .bg_position(px(0.0), px(0.0))
-                .dyn_style(|s| s.bg_image(source()))
+                .dyn_style(move |s| s.bg_image(source()))
                 .into_view(),
             "center" => picture().object_fit(ObjectFit::None).into_view(),
             "fit" => picture().object_fit(ObjectFit::Contain).into_view(),
@@ -63,6 +106,22 @@ pub fn view() -> View {
             _ => picture().object_fit(ObjectFit::Cover).into_view(),
         }
     })
+}
+
+fn screen_turn(current: Signal<String>, folder: String, every: Duration) {
+    let read = folder.clone();
+    let previous = current.get_untracked();
+    let owner = Owner::current();
+    off_thread_in(
+        owner,
+        move || choose(pictures(&read), &previous, false, 0),
+        move |next| {
+            if let Some(path) = next {
+                current.set(path);
+            }
+        },
+    );
+    set_timeout(every, move || screen_turn(current, folder, every));
 }
 
 // ----- the slide show --------------------------------------------------------------------------

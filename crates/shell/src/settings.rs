@@ -39,6 +39,9 @@ pub struct Settings {
     /// Absolute paths; "" for the built-in picture. For the lock screen, "" is the desktop's
     /// picture and "builtin" the built-in one.
     pub wallpaper: String,
+    pub screen_backgrounds: Map<String, Value>,
+    pub night_light: String,
+    pub night_strength: i64,
     pub lock_background: String,
     pub user_picture: String,
     pub combine_windows: bool,
@@ -146,6 +149,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             wallpaper: String::new(),
+            screen_backgrounds: Map::new(),
+            night_light: "off".into(),
+            night_strength: 2,
             lock_background: String::new(),
             user_picture: String::new(),
             combine_windows: true,
@@ -235,6 +241,9 @@ impl Default for Settings {
 /// The keys of the file this shell reads, in its order.
 const KEYS: &[&str] = &[
     "wallpaper",
+    "screenBackgrounds",
+    "nightLight",
+    "nightStrength",
     "lockBackground",
     "userPicture",
     "combineWindows",
@@ -345,6 +354,9 @@ impl Settings {
             };
         }
         set!(wallpaper, st("wallpaper"));
+        set!(screen_backgrounds, m("screenBackgrounds"));
+        set!(night_light, st("nightLight"));
+        set!(night_strength, i("nightStrength").map(|v| v.clamp(1, 3)));
         set!(lock_background, st("lockBackground"));
         set!(user_picture, st("userPicture"));
         set!(combine_windows, b("combineWindows"));
@@ -444,6 +456,9 @@ impl Settings {
         let place = |p: &Place| json!({ "right": p.right, "top": p.top });
         let mut v = json!({
             "wallpaper": self.wallpaper,
+            "screenBackgrounds": self.screen_backgrounds,
+            "nightLight": self.night_light,
+            "nightStrength": self.night_strength,
             "lockBackground": self.lock_background,
             "userPicture": self.user_picture,
             "combineWindows": self.combine_windows,
