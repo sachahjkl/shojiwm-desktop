@@ -35,6 +35,19 @@
         hasNetworkManagerApplet =
           config.programs.nm-applet.enable
           || lib.any (package: lib.getName package == lib.getName pkgs.networkmanagerapplet) config.environment.systemPackages;
+
+        # desktop-file-edit rejects ShojiWM as an unregistered desktop name.
+        # Keep the original exclusions and the settings for other sessions.
+        outsideShojiWM = package: name:
+          pkgs.runCommand "${name}-not-in-shojiwm.desktop" {} ''
+            awk '
+              /^\[Desktop Entry\]$/ { main = 1; print; next }
+              /^\[/ && main { if (!seen) print "NotShowIn=ShojiWM;"; main = 0 }
+              main && /^NotShowIn=/ { seen = 1; sub(/;?$/, ";ShojiWM;") }
+              { print }
+              END { if (main && !seen) print "NotShowIn=ShojiWM;" }
+            ' ${package}/etc/xdg/autostart/${name}.desktop > "$out"
+          '';
       in {
         options.services.shojiwm-desktop = {
           enable = lib.mkEnableOption "the shojiwm-desktop session: ShojiWM with the desktop's configuration, shell and portal";
@@ -328,16 +341,16 @@
                   (name: value: "export ${name}=${lib.escapeShellArg value}\n")
                   (lib.filterAttrs (_: value: value != "") cfg.environment));
               }
+              // lib.optionalAttrs config.services.blueman.enable {
+                # Only one agent can receive incoming pairing requests in this session.
+                "xdg/autostart/blueman.desktop".source = outsideShojiWM pkgs.blueman "blueman";
+              }
               // lib.optionalAttrs hasNetworkManagerApplet {
                 # The shell has its own network icon and panel: nm-applet stays
                 # out of this session, in the others it still starts.
                 # /etc/xdg comes first in XDG_CONFIG_DIRS, so this copy of its
                 # autostart entry hides the package's.
-                "xdg/autostart/nm-applet.desktop".source = pkgs.runCommand "nm-applet-not-in-shojiwm.desktop" {} ''
-                  sed 's/^NotShowIn=\(.*\)$/NotShowIn=\1ShojiWM;/' \
-                    ${pkgs.networkmanagerapplet}/etc/xdg/autostart/nm-applet.desktop > $out
-                  grep -q '^NotShowIn=.*ShojiWM;' $out
-                '';
+                "xdg/autostart/nm-applet.desktop".source = outsideShojiWM pkgs.networkmanagerapplet "nm-applet";
               };
 
             # What the desktop itself needs at run time.

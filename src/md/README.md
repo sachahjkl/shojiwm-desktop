@@ -53,6 +53,8 @@ A desktop in two looks (Kernel, the default, and Aero, Windows 7's) on the Shoji
 
 ## File Index
 
+- [features/bluetooth.md](features/bluetooth.md): the notification panel, device settings and
+  pairing requests share the same BlueZ connection.
 - [features/click-catcher.md](features/click-catcher.md): the one layer per screen that closes
   the Start menu, the launcher and the popover of hidden icons on a press outside them.
 - [features/desktop-menu.md](features/desktop-menu.md): the right-click menu of the desktop,

@@ -79,8 +79,7 @@ const OVERFLOW_BORDER: f32 = 1.0;
 /// The room the popover leaves between itself and the arrow, past the theme's popup gap.
 const OVERFLOW_AWAY: f32 = 2.0;
 
-/// The programs' items, but blueman's: the shell draws its own Bluetooth icon and panel when
-/// there is an adapter, and its applet keeps running only for its pairing agent.
+/// A manually started Blueman applet must not duplicate the shell's Bluetooth icon.
 pub(crate) fn items() -> Vec<TrayItem> {
     tray()
         .items()

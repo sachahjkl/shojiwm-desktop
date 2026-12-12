@@ -5,7 +5,7 @@ use super::common::{icon_or, output_of, page_column};
 use crate::control_panel::{heading, note, sub_heading};
 use crate::theme::{scheme, theme};
 use crate::ui::glyph;
-use crate::ui::{font, shell_icon};
+use crate::ui::{cp_link, font, shell_icon};
 use anti_webui::prelude::*;
 use anti_webui::shell::prelude::*;
 
@@ -117,6 +117,9 @@ pub fn page() -> Div {
     task(read_devices).then(move |found| devices.set(found));
     page_column(10.0)
         .child(heading("Devices and Printers"))
+        .child(cp_link("Pair and manage Bluetooth devices", false, || {
+            crate::control_panel::open_page("bluetooth")
+        }))
         .child(dyn_view(move || {
             let count = devices.with(|d| d.usb.len()) + outputs().len();
             sub_heading(format!("Devices ({count})"))

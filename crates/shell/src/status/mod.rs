@@ -8,6 +8,7 @@
 mod action_center;
 mod audio;
 mod bluetooth;
+pub(crate) use bluetooth::{cancel_prompt as cancel_bluetooth_prompt, page as bluetooth_page};
 mod calendar;
 mod locale;
 
@@ -121,6 +122,7 @@ pub fn clock(output: Output) -> Div {
 /// Call once, from the root: the timers that refresh the services belong to the window they
 /// are set in.
 pub fn install() {
+    bluetooth::install();
     locale::install();
     notifications::install();
     action_center::install();

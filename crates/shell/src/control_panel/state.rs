@@ -76,6 +76,11 @@ pub const PAGES: &[Page] = &[
         category: "Hardware and Sound",
     },
     Page {
+        key: "bluetooth",
+        title: "Bluetooth",
+        category: "Hardware and Sound",
+    },
+    Page {
         key: "devices",
         title: "Devices and Printers",
         category: "Hardware and Sound",
@@ -109,6 +114,7 @@ pub const SIDE_PAGES: &[&str] = &[
     "clock",
     "ease",
     "network",
+    "bluetooth",
     "devices",
     "sound",
     "defaults",
@@ -280,6 +286,11 @@ pub const TASKS: &[Task] = &[
         text: "Connect to a hidden network",
         page: "network",
         words: "hidden network ssid wifi wi-fi wireless join security key",
+    },
+    Task {
+        text: "Pair and manage Bluetooth devices",
+        page: "bluetooth",
+        words: "adapter discover nearby scan wireless headphones headset speaker keyboard mouse connect disconnect remove trust pin passkey pairing",
     },
     Task {
         text: "View devices and printers",

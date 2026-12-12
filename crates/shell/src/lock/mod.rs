@@ -66,6 +66,7 @@ pub fn lock() {
     });
     // In a root of its own: a lock asked for in an effect (the idle timer) outlives the effect.
     let (session, owner) = create_root(move || {
+        crate::status::cancel_bluetooth_prompt();
         let session = lock_session(move |output| surface(output, auth));
         // The compositor will not lock, as when something else has: nothing to keep. A refusal
         // left over from before does not count, until the state has been something else.

@@ -73,6 +73,16 @@ const CATEGORIES: &[Category] = &[
         ],
     },
     Category {
+        icon: "headphones",
+        name: "Hardware and Sound",
+        target: "devices",
+        links: &[
+            ("Pair and manage Bluetooth devices", "bluetooth"),
+            ("View devices and printers", "devices"),
+            ("Manage audio devices", "sound"),
+        ],
+    },
+    Category {
         icon: "network",
         name: "Network and Internet",
         target: "network",

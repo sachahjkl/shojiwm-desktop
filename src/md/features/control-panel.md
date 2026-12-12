@@ -10,6 +10,11 @@ home page shows the categories in two columns when the window is wide enough, el
 
 ## Design
 
+- **Bluetooth is reachable even without an adapter.** The taskbar can hide the icon when
+  hardware is absent. The Hardware and Sound links and search always lead to the
+  [Bluetooth page](bluetooth.md). The page and the taskbar share the session's pairing agent.
+  The NixOS module excludes the Blueman applet from ShojiWM's autostart only. Two default
+  agents compete for incoming requests. Other sessions still need their own agent.
 - **The taskbar owns the list of notification icons and their visibility rules.** The panel
   lists only icons the taskbar can place. Counting the separate Bluetooth applet changed the
   default for other icons and offered a checkbox that had no effect.

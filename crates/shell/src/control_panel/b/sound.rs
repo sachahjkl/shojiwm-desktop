@@ -35,6 +35,9 @@ pub fn page() -> Div {
             || note("PipeWire lists no sound device."),
         ))
         .child(sub_heading("More settings"))
+        .child(cp_link("Pair a Bluetooth audio device", false, || {
+            crate::control_panel::open_page("bluetooth")
+        }))
         .child(sound_link("Volume of each program", Page::Playback))
         .child(sound_link("Programs recording sound", Page::Recording))
         .child(sound_link(
